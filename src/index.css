@@ -273,12 +273,11 @@ button {
 
 .nav-item:hover:not(.is-current) {
   background: rgba(232, 238, 233, 0.1);
-  transform: translateX(1px);
   font-variation-settings: 'wght' 560;
 }
 
 .nav-item:active {
-  transform: translateX(1px) scale(0.994);
+  background: rgba(232, 238, 233, 0.16);
 }
 
 .nav-item.is-current {
@@ -307,7 +306,6 @@ button {
 }
 
 .nav-item:hover .nav-hint {
-  transform: scale(1.02);
   border-color: rgba(232, 238, 233, 0.6);
 }
 
@@ -401,7 +399,6 @@ button {
 
 .dock-launch-btn:hover {
   background: #3a927b;
-  transform: translateY(-1px);
   letter-spacing: 0.7px;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.18),
@@ -413,7 +410,8 @@ button {
 }
 
 .dock-launch-btn:active {
-  transform: translateY(1px) scale(0.992);
+  background: #2a715e;
+  transform: scale(0.992);
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.25);
   transition-duration: var(--dur-1);
 }
@@ -445,11 +443,10 @@ button {
 .dock-small-btn:hover {
   background: rgba(232, 238, 233, 0.15);
   border-color: rgba(232, 238, 233, 0.45);
-  transform: translateY(-1px);
 }
 
 .dock-small-btn:active {
-  transform: translateY(1px) scale(0.992);
+  transform: scale(0.992);
 }
 
 .dock-voice-btn {
@@ -494,11 +491,10 @@ button {
 
 .quick-menu-item:hover {
   background: var(--accent-soft);
-  transform: translateX(1px);
 }
 
 .quick-menu-item:active {
-  transform: translateX(1px) scale(0.994);
+  background: var(--accent-soft);
 }
 
 .quick-menu-item.is-active {
@@ -705,14 +701,14 @@ button {
 .btn:hover:not(:disabled) {
   background: var(--surface-soft);
   border-color: #9a9585;
-  transform: translateY(-1px);
   letter-spacing: 0.1px;
   font-variation-settings: 'wght' 650;
   box-shadow: 0 3px 10px rgba(29, 38, 34, 0.12);
 }
 
 .btn:active:not(:disabled) {
-  transform: translateY(1px) scale(0.992);
+  background: #f0ede4;
+  transform: scale(0.992);
   box-shadow: 0 1px 2px rgba(29, 38, 34, 0.1);
   transition-duration: var(--dur-1);
 }
@@ -786,11 +782,12 @@ button {
 .link-btn:hover {
   color: var(--accent-hover);
   text-decoration-thickness: 2px;
-  transform: translateY(-1px);
+  background: var(--accent-soft);
 }
 
 .link-btn:active {
-  transform: translateY(0) scale(0.985);
+  color: var(--accent);
+  background: #d8e8e1;
 }
 
 .icon-btn {
@@ -866,7 +863,6 @@ button {
   background: var(--accent-soft);
   border-color: #a9cfc1;
   color: var(--accent-hover);
-  transform: translateY(-1px);
   box-shadow: 0 2px 6px rgba(28, 93, 78, 0.12);
 }
 
@@ -893,13 +889,13 @@ button {
 }
 
 .combo-card:hover {
-  transform: translateY(-2px);
   border-color: #c3bdae;
   box-shadow: var(--shadow-lift);
 }
 
 .combo-card:active {
-  transform: translateY(-1px);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow);
 }
 
 .combo-card h3 {
@@ -1098,7 +1094,6 @@ button {
 .mod-settings summary:hover,
 .path-guide summary:hover {
   color: var(--accent);
-  transform: translateX(1px);
 }
 
 .mod-settings[open] .settings-grid {
@@ -1304,7 +1299,6 @@ button {
 }
 
 .install-card:hover {
-  transform: translateY(-2px);
   box-shadow: var(--shadow-lift);
   border-color: #c3bdae;
 }
@@ -1475,11 +1469,11 @@ button {
 .path-option:hover {
   border-color: #a9cfc1;
   background: var(--surface-soft);
-  transform: translateX(1px);
 }
 
 .path-option:active {
-  transform: scale(0.995);
+  background: var(--surface-soft);
+  border-color: var(--line-strong);
 }
 
 .path-option.is-selected {
@@ -1516,12 +1510,12 @@ button {
 .path-delete-btn:hover:not(:disabled) {
   border-color: var(--danger);
   background: #fff3f1;
-  transform: translateY(-1px);
   box-shadow: 0 2px 8px rgba(163, 62, 48, 0.16);
 }
 
 .path-delete-btn:active:not(:disabled) {
-  transform: translateY(1px) scale(0.985);
+  background: #f8e1dc;
+  transform: scale(0.985);
 }
 
 .path-delete-btn:disabled {
@@ -1827,6 +1821,7 @@ button {
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--line);
+  transform-origin: right center;
   animation: drawer-in var(--dur-6) var(--ease-emphasized-decelerate);
 }
 
@@ -1880,12 +1875,12 @@ button {
 
 .mic-btn:hover {
   background: var(--accent-hover);
-  transform: translateY(-1px);
   box-shadow: 0 6px 18px rgba(28, 93, 78, 0.3);
 }
 
 .mic-btn:active {
-  transform: translateY(1px) scale(0.992);
+  background: #123f33;
+  transform: scale(0.992);
   box-shadow: 0 2px 6px rgba(28, 93, 78, 0.2);
 }
 
@@ -1992,11 +1987,11 @@ button {
 .chip:hover {
   background: var(--accent-soft);
   border-color: var(--accent);
-  transform: translateY(-1px);
 }
 
 .chip:active {
-  transform: translateY(0) scale(0.985);
+  background: #d8e8e1;
+  transform: scale(0.985);
 }
 
 .chip-danger {
@@ -2019,44 +2014,40 @@ button {
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: translateY(4px) scale(0.98);
+    transform: scale(0.98);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: scale(1);
   }
 }
 
 @keyframes page-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
 @keyframes title-in {
   from {
     opacity: 0;
-    transform: translateX(-4px);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
   }
 }
 
 @keyframes banner-in {
   from {
     opacity: 0;
-    transform: translateY(-6px) scale(0.995);
+    transform: scale(0.995);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: scale(1);
   }
 }
 
@@ -2074,11 +2065,11 @@ button {
 @keyframes chip-in {
   from {
     opacity: 0;
-    transform: translateY(2px) scale(0.98);
+    transform: scale(0.98);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: scale(1);
   }
 }
 
@@ -2094,33 +2085,29 @@ button {
 @keyframes card-rise {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: scale(0.995);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: scale(1);
   }
 }
 
 @keyframes accordion-in {
   from {
     opacity: 0;
-    transform: translateY(-3px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
 @keyframes error-in {
   from {
     opacity: 0;
-    transform: translateY(-3px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -2136,28 +2123,29 @@ button {
 @keyframes modal-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.98);
+    transform: scale(0.98);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: scale(1);
   }
 }
 
 @keyframes drawer-in {
   from {
     opacity: 0;
-    transform: translateX(20px);
+    transform: scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: scale(1);
   }
 }
 
-/* 组合卡片与安装卡片依次浮入，形成轻微的层次节奏 */
+/* 组合卡片与安装卡片依次淡入，不改变原有队列位置 */
 .combo-grid > .combo-card,
 .install-grid > .install-card {
+  transform-origin: center;
   animation: card-rise var(--dur-5) var(--ease-emphasized-decelerate) backwards;
 }
 
