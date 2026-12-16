@@ -24,19 +24,21 @@
   --shadow-lift: 0 2px 4px rgba(29, 38, 34, 0.08), 0 12px 26px rgba(29, 38, 34, 0.12);
 
   /* 动效令牌：时长与缓动曲线参考 Material Design 3 motion tokens
-     （Apache-2.0 开源的 material-web 令牌，可商用），按本项目自研为原生 CSS。 */
-  --dur-1: 100ms;
-  --dur-2: 150ms;
-  --dur-3: 200ms;
-  --dur-4: 250ms;
-  --dur-5: 300ms;
-  --dur-6: 400ms;
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ease-decelerate: cubic-bezier(0, 0, 0, 1);
-  --ease-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
-  --ease-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
-  --ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+     （Apache-2.0 开源的 material-web 令牌，可商用），按本项目自研为原生 CSS。
+     HCI 取舍：界面反馈要能被感知但不打断思考，因此时长整体放缓到 180–620ms，
+     缓动采用两端柔和的曲线，并取消回弹（避免生硬、跳跃的观感）。 */
+  --dur-1: 180ms;
+  --dur-2: 240ms;
+  --dur-3: 320ms;
+  --dur-4: 420ms;
+  --dur-5: 520ms;
+  --dur-6: 620ms;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-decelerate: cubic-bezier(0, 0, 0.2, 1);
+  --ease-accelerate: cubic-bezier(0.4, 0, 1, 1);
+  --ease-emphasized-decelerate: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --ease-emphasized: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.25, 0.46, 0.45, 0.94);
 
   font-family: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Noto Sans SC', 'Source Han Sans SC',
     'Microsoft YaHei', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -115,9 +117,9 @@ button {
   border-radius: 50%;
   pointer-events: none;
   background: currentColor;
-  opacity: 0.24;
+  opacity: 0.14;
   transform: scale(0);
-  animation: ripple-out 560ms var(--ease-decelerate) forwards;
+  animation: ripple-out 780ms var(--ease-decelerate) forwards;
   z-index: 0;
 }
 
@@ -249,7 +251,7 @@ button {
     background-color var(--dur-2) var(--ease-standard),
     color var(--dur-2) var(--ease-standard),
     transform var(--dur-2) var(--ease-standard),
-    font-variation-settings var(--dur-2) var(--ease-standard),
+    font-variation-settings var(--dur-3) var(--ease-standard),
     letter-spacing var(--dur-2) var(--ease-standard);
 }
 
@@ -271,18 +273,18 @@ button {
 
 .nav-item:hover:not(.is-current) {
   background: rgba(232, 238, 233, 0.1);
-  transform: translateX(2px);
-  font-variation-settings: 'wght' 580;
+  transform: translateX(1px);
+  font-variation-settings: 'wght' 560;
 }
 
 .nav-item:active {
-  transform: translateX(2px) scale(0.985);
+  transform: translateX(1px) scale(0.994);
 }
 
 .nav-item.is-current {
   background: #2f7d69;
   color: #fff;
-  font-variation-settings: 'wght' 680;
+  font-variation-settings: 'wght' 640;
   letter-spacing: 0.2px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
 }
@@ -305,7 +307,7 @@ button {
 }
 
 .nav-item:hover .nav-hint {
-  transform: scale(1.06);
+  transform: scale(1.02);
   border-color: rgba(232, 238, 233, 0.6);
 }
 
@@ -393,14 +395,14 @@ button {
     transparent 65%
   );
   transform: translateX(-130%);
-  transition: transform 650ms var(--ease-decelerate);
+  transition: transform 900ms var(--ease-decelerate);
   pointer-events: none;
 }
 
 .dock-launch-btn:hover {
   background: #3a927b;
   transform: translateY(-1px);
-  letter-spacing: 0.9px;
+  letter-spacing: 0.7px;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.18),
     0 6px 16px rgba(0, 0, 0, 0.3);
@@ -411,9 +413,9 @@ button {
 }
 
 .dock-launch-btn:active {
-  transform: translateY(1px) scale(0.985);
+  transform: translateY(1px) scale(0.992);
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.25);
-  transition-duration: 60ms;
+  transition-duration: var(--dur-1);
 }
 
 .dock-actions {
@@ -447,7 +449,7 @@ button {
 }
 
 .dock-small-btn:active {
-  transform: translateY(1px) scale(0.98);
+  transform: translateY(1px) scale(0.992);
 }
 
 .dock-voice-btn {
@@ -492,11 +494,11 @@ button {
 
 .quick-menu-item:hover {
   background: var(--accent-soft);
-  transform: translateX(2px);
+  transform: translateX(1px);
 }
 
 .quick-menu-item:active {
-  transform: translateX(2px) scale(0.985);
+  transform: translateX(1px) scale(0.994);
 }
 
 .quick-menu-item.is-active {
@@ -512,13 +514,13 @@ button {
   gap: 6px;
   font-variation-settings: 'wght' 600;
   transition:
-    font-variation-settings var(--dur-2) var(--ease-standard),
+    font-variation-settings var(--dur-3) var(--ease-standard),
     color var(--dur-2) var(--ease-standard);
 }
 
 .quick-menu-item:hover .quick-menu-name,
 .quick-menu-item.is-active .quick-menu-name {
-  font-variation-settings: 'wght' 700;
+  font-variation-settings: 'wght' 660;
   color: var(--accent-hover);
 }
 
@@ -697,22 +699,22 @@ button {
     box-shadow var(--dur-3) var(--ease-standard),
     transform var(--dur-1) var(--ease-standard),
     letter-spacing var(--dur-2) var(--ease-standard),
-    font-variation-settings var(--dur-2) var(--ease-standard);
+    font-variation-settings var(--dur-3) var(--ease-standard);
 }
 
 .btn:hover:not(:disabled) {
   background: var(--surface-soft);
   border-color: #9a9585;
   transform: translateY(-1px);
-  letter-spacing: 0.15px;
-  font-variation-settings: 'wght' 680;
+  letter-spacing: 0.1px;
+  font-variation-settings: 'wght' 650;
   box-shadow: 0 3px 10px rgba(29, 38, 34, 0.12);
 }
 
 .btn:active:not(:disabled) {
-  transform: translateY(1px) scale(0.98);
+  transform: translateY(1px) scale(0.992);
   box-shadow: 0 1px 2px rgba(29, 38, 34, 0.1);
-  transition-duration: 60ms;
+  transition-duration: var(--dur-1);
 }
 
 .btn:disabled {
@@ -788,7 +790,7 @@ button {
 }
 
 .link-btn:active {
-  transform: translateY(0) scale(0.97);
+  transform: translateY(0) scale(0.985);
 }
 
 .icon-btn {
@@ -805,11 +807,11 @@ button {
 
 .icon-btn:hover {
   background: rgba(29, 38, 34, 0.08);
-  transform: scale(1.06);
+  transform: scale(1.03);
 }
 
 .icon-btn:active {
-  transform: scale(0.92);
+  transform: scale(0.96);
 }
 
 .icon-btn-dark:hover {
@@ -891,22 +893,22 @@ button {
 }
 
 .combo-card:hover {
-  transform: translateY(-3px);
+  transform: translateY(-2px);
   border-color: #c3bdae;
   box-shadow: var(--shadow-lift);
 }
 
 .combo-card:active {
-  transform: translateY(-1px) scale(0.995);
+  transform: translateY(-1px);
 }
 
 .combo-card h3 {
   font-variation-settings: 'wght' 650;
-  transition: font-variation-settings var(--dur-2) var(--ease-standard);
+  transition: font-variation-settings var(--dur-3) var(--ease-standard);
 }
 
 .combo-card:hover h3 {
-  font-variation-settings: 'wght' 740;
+  font-variation-settings: 'wght' 700;
 }
 
 .combo-card.is-active {
@@ -1012,18 +1014,18 @@ button {
 }
 
 .mod-row:hover .mod-order {
-  transform: scale(1.1);
+  transform: scale(1.04);
   background: var(--accent);
   color: #fff;
 }
 
 .mod-title-row strong {
   font-variation-settings: 'wght' 650;
-  transition: font-variation-settings var(--dur-2) var(--ease-standard);
+  transition: font-variation-settings var(--dur-3) var(--ease-standard);
 }
 
 .mod-row:hover .mod-title-row strong {
-  font-variation-settings: 'wght' 740;
+  font-variation-settings: 'wght' 700;
 }
 
 .mod-main {
@@ -1519,7 +1521,7 @@ button {
 }
 
 .path-delete-btn:active:not(:disabled) {
-  transform: translateY(1px) scale(0.97);
+  transform: translateY(1px) scale(0.985);
 }
 
 .path-delete-btn:disabled {
@@ -1621,7 +1623,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  animation: modal-in var(--dur-4) var(--ease-emphasized-decelerate);
+  animation: modal-in var(--dur-5) var(--ease-emphasized-decelerate);
 }
 
 .modal-wide {
@@ -1883,7 +1885,7 @@ button {
 }
 
 .mic-btn:active {
-  transform: translateY(1px) scale(0.98);
+  transform: translateY(1px) scale(0.992);
   box-shadow: 0 2px 6px rgba(28, 93, 78, 0.2);
 }
 
@@ -1994,7 +1996,7 @@ button {
 }
 
 .chip:active {
-  transform: translateY(0) scale(0.96);
+  transform: translateY(0) scale(0.985);
 }
 
 .chip-danger {
@@ -2017,7 +2019,7 @@ button {
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.96);
+    transform: translateY(4px) scale(0.98);
   }
   to {
     opacity: 1;
@@ -2028,7 +2030,7 @@ button {
 @keyframes page-enter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -2039,7 +2041,7 @@ button {
 @keyframes title-in {
   from {
     opacity: 0;
-    transform: translateX(-6px);
+    transform: translateX(-4px);
   }
   to {
     opacity: 1;
@@ -2050,7 +2052,7 @@ button {
 @keyframes banner-in {
   from {
     opacity: 0;
-    transform: translateY(-8px) scale(0.99);
+    transform: translateY(-6px) scale(0.995);
   }
   to {
     opacity: 1;
@@ -2061,10 +2063,7 @@ button {
 @keyframes badge-pop {
   0% {
     opacity: 0;
-    transform: scale(0.7);
-  }
-  70% {
-    transform: scale(1.08);
+    transform: scale(0.92);
   }
   100% {
     opacity: 1;
@@ -2075,7 +2074,7 @@ button {
 @keyframes chip-in {
   from {
     opacity: 0;
-    transform: translateY(3px) scale(0.94);
+    transform: translateY(2px) scale(0.98);
   }
   to {
     opacity: 1;
@@ -2085,7 +2084,7 @@ button {
 
 @keyframes card-active-in {
   0% {
-    transform: scale(0.985);
+    transform: scale(0.994);
   }
   100% {
     transform: scale(1);
@@ -2095,7 +2094,7 @@ button {
 @keyframes card-rise {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -2106,7 +2105,7 @@ button {
 @keyframes accordion-in {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translateY(-3px);
   }
   to {
     opacity: 1;
@@ -2117,7 +2116,7 @@ button {
 @keyframes error-in {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translateY(-3px);
   }
   to {
     opacity: 1;
@@ -2137,7 +2136,7 @@ button {
 @keyframes modal-in {
   from {
     opacity: 0;
-    transform: translateY(12px) scale(0.96);
+    transform: translateY(8px) scale(0.98);
   }
   to {
     opacity: 1;
@@ -2148,7 +2147,7 @@ button {
 @keyframes drawer-in {
   from {
     opacity: 0;
-    transform: translateX(28px);
+    transform: translateX(20px);
   }
   to {
     opacity: 1;
@@ -2164,22 +2163,22 @@ button {
 
 .combo-grid > .combo-card:nth-child(2),
 .install-grid > .install-card:nth-child(2) {
-  animation-delay: 40ms;
+  animation-delay: 60ms;
 }
 
 .combo-grid > .combo-card:nth-child(3),
 .install-grid > .install-card:nth-child(3) {
-  animation-delay: 80ms;
+  animation-delay: 120ms;
 }
 
 .combo-grid > .combo-card:nth-child(4),
 .install-grid > .install-card:nth-child(4) {
-  animation-delay: 120ms;
+  animation-delay: 180ms;
 }
 
 .combo-grid > .combo-card:nth-child(n + 5),
 .install-grid > .install-card:nth-child(n + 5) {
-  animation-delay: 150ms;
+  animation-delay: 240ms;
 }
 
 /* 尊重系统「减少动态效果」偏好：保留颜色/状态变化，去掉位移与缩放动画 */
