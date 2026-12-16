@@ -13,6 +13,7 @@
 | `enhancement` | 新增功能或改进 |
 | `bug` | 已有行为错误 |
 | `documentation` | 文档补充或修订 |
+| `accessibility` | 无障碍：键盘操作、焦点管理、对比度、读屏语义 |
 | `wontfix` | 不打算处理 |
 
 ## 流程
