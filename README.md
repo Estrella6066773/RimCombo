@@ -6,6 +6,10 @@
 
 > 课程交付材料（设计说明、测试记录、结论等）在 [HCI-Learning](https://github.com/Estrella6066773/HCI-Learning/tree/main/projects/final-project) 工作区维护；本仓库只放 RimDeck 程序本体与它的 issue。
 
+## 项目管理
+
+任务与缺陷记在本仓库的 GitHub Issues；标签与流程见 [`AGENTS.md`](AGENTS.md)。`Enhancement` 里的开发者分组四个占位模块（版本管理、git 版本、简介编辑、发布与上传）已分别建 issue 跟踪。
+
 ## 运行
 
 ```bash
