@@ -1,6 +1,5 @@
 // 纯逻辑：配置对比与语音指令匹配（不依赖界面，便于单测与后续移植到客户端）。
 
-import { MOD_BY_ID } from './data'
 import type { Combo, ConfigDiff, ConfigState, ModInfo, SettingChange } from './types'
 
 export function configEquals(a: ConfigState, b: ConfigState): boolean {
@@ -44,7 +43,7 @@ export function computeDiff(from: ConfigState, to: ConfigState, mods: ModInfo[])
     const after = to.settings[key]
     if (before === after) continue
     const [modId, settingName] = key.split(':')
-    const mod = byId[modId] ?? MOD_BY_ID[modId]
+    const mod = byId[modId]
     const def = mod?.settings.find((s) => s.key === settingName)
     settingChanges.push({
       settingKey: key,

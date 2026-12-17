@@ -1,13 +1,20 @@
 // 模拟数据：原型不读取真实环世界目录，也不连接 Steam/GOG/创意工坊/git。
 
-import type { Combo, ConfigState, Install, ModInfo } from './types'
+import type { Combo, ConfigState, Install, ModInfo, Platform } from './types'
 
-// 各模组的设置项按本机 `Mods/` 目录里的源代码与 `Config/Mod_*.xml` 对齐：
-// - Better Loading：Source/BetterLoadingSettings.cs
-// - Pathfinding Framework：Source/PF_Settings.cs 与 PathfindingFrameworkMod.cs（种族移动覆盖）
-// - Gravship Fleet Pro：Source/GravshipFleetProMod.cs
-// - Skipdoor Freight：Source/SkipdoorFreightSettings.cs（另有一项读写灵能拓展）
-// - Star System Demo：Source/StarSystemSetup.cs 与 Page_ConfigureStarSystem.cs（开局配置页）
+export const PLATFORM_LABEL: Record<Platform, string> = {
+  steam: 'Steam',
+  gog: 'GOG',
+  manual: '手动添加',
+}
+
+// 各模组的设置项优先读取本机 `Mods/` 目录里的语言 XML（Keyed/*.xml）与其中注释，
+// 没有词条的再对照设置代码、XML 注释与 `Config/Mod_*.xml`：
+// - Better Loading：Languages/ChineseSimplified/Keyed/BetterLoading.xml（含注释）+ Source/BetterLoadingSettings.cs
+// - Pathfinding Framework：Languages/ChineseSimplified (简体中文)/Keyed/PF_Stats.xml + Source/PF_Settings.cs
+// - Gravship Fleet Pro：Languages/ChineseSimplified/Keyed/GravshipFleetPro.xml（含注释）+ Source/GravshipFleetProMod.cs
+// - Skipdoor Freight：Languages/ChineseSimplified (简体中文)/Keyed/SkipdoorFreight.xml + Source/SkipdoorFreightSettings.cs
+// - Star System Demo：Languages/ChineseSimplified (简体中文)/Keyed/SSF_Demo.xml + Source/Page_ConfigureStarSystem.cs
 // 其余模组没有 ModSettings，界面上仍保留设置区并说明原因。
 const MOVEMENT_OPTIONS = [
   '跟随原版（不覆盖）',
@@ -46,70 +53,79 @@ export const MODS: ModInfo[] = [
     author: 'Estrella6066',
     version: '1.0.0',
     description: '装载界面显示机械族电量、记住分区排序，并改造任务穿梭机的装载与起飞。',
+    settingsSource:
+      'Languages/ChineseSimplified/Keyed/BetterLoading.xml · Source/BetterLoadingSettings.cs',
     settings: [
       {
         key: 'alwaysShowLoadingPanel',
         label: '任务穿梭机始终显示装载面板',
         kind: 'boolean',
         defaultValue: '开',
-        description: '任务点名要装载的穿梭机总会显示原版装载面板。',
+        description:
+          '开启后，任务交给你装载的穿梭机会显示原版装载面板：能勾选人与货、查看载重条，也有装卸与取消按钮。',
       },
       {
         key: 'manualLaunchQuestShuttles',
         label: '任务穿梭机改为手动起飞',
         kind: 'boolean',
         defaultValue: '开',
-        description: '关闭后恢复原版：任务要求的殖民者上齐即自动起飞。',
+        description:
+          '开启后，穿梭机不会因任务要的殖民者都进舱而自动飞走，而是等玩家点「起飞」；关闭后恢复原版行为。',
       },
       {
         key: 'enforceMassLimit',
         label: '按载重限制拦货',
         kind: 'boolean',
         defaultValue: '开',
-        description: '关闭后装载面板不再因超载拒绝装载。',
+        description:
+          '关闭后，装载界面不再因为超载而拒绝装载；载重条仍显示实际质量，但上限视为无限。',
       },
       {
         key: 'enforcePassengerLimit',
         label: '按人数限制拦人',
         kind: 'boolean',
         defaultValue: '开',
-        description: '关闭后不按人数拦人，下面四项单位是否计数的设置随之失效。',
+        description: '关闭后不再因为人数不对而拦人，下面四项单位是否计入的设置随之失效。',
       },
       {
         key: 'mechsCountTowardLimit',
         label: '机械族计入人数',
         kind: 'boolean',
         defaultValue: '关',
-        description: '默认不占名额。',
+        description:
+          '勾选后，玩家阵营的机械族会像殖民者一样占人数名额；不勾选则随行而不占名额（默认）。',
         showWhen: { key: 'enforcePassengerLimit', value: '开' },
-        disabledHint: '需要先开启「按人数限制拦人」',
+        disabledHint: '人数限制已关闭，此项暂停生效',
       },
       {
         key: 'subhumansCountTowardLimit',
         label: '亚人计入人数',
         kind: 'boolean',
         defaultValue: '关',
-        description: '食尸鬼（亚人）默认不占名额。',
+        description:
+          '勾选后，玩家阵营的亚人（食尸鬼系列）会像殖民者一样占人数名额；不勾选则随行而不占名额（默认）。',
         showWhen: { key: 'enforcePassengerLimit', value: '开' },
-        disabledHint: '需要先开启「按人数限制拦人」',
+        disabledHint: '人数限制已关闭，此项暂停生效',
       },
       {
         key: 'slavesCountTowardLimit',
         label: '奴隶计入人数',
         kind: 'boolean',
         defaultValue: '开',
-        description: '与原版一致，默认占名额。',
+        description:
+          '勾选后，奴隶与原版一致地占人数名额（默认）。取消勾选可以让他们随行而不占名额。',
         showWhen: { key: 'enforcePassengerLimit', value: '开' },
-        disabledHint: '需要先开启「按人数限制拦人」',
+        disabledHint: '人数限制已关闭，此项暂停生效',
       },
       {
         key: 'prisonersCountTowardLimit',
         label: '囚犯计入人数',
         kind: 'boolean',
         defaultValue: '开',
-        description: '去程占名额；返程时囚犯始终不占名额。',
+        description:
+          '勾选后，囚犯在去程时与原版一致地占人数名额（默认）；返程时装载的囚犯始终不占名额。',
         showWhen: { key: 'enforcePassengerLimit', value: '开' },
-        disabledHint: '需要先开启「按人数限制拦人」',
+        disabledHint: '人数限制已关闭，此项暂停生效',
       },
     ],
   },
@@ -119,6 +135,8 @@ export const MODS: ModInfo[] = [
     author: 'Estrella6066 community port',
     version: '1.7',
     description: '寻路框架，支持按种族覆盖移动方式。',
+    settingsSource:
+      'Languages/ChineseSimplified (简体中文)/Keyed/PF_Stats.xml · Source/PF_Settings.cs',
     settings: [
       {
         key: 'override.Human',
@@ -126,7 +144,7 @@ export const MODS: ModInfo[] = [
         kind: 'select',
         options: MOVEMENT_OPTIONS,
         defaultValue: '跟随原版（不覆盖）',
-        description: '忽略 XML 声明，强制指定该种族的移动方式。',
+        description: '为特定种族强制指定移动方式，忽略其 XML 声明。',
       },
       {
         key: 'override.Muffalo',
@@ -153,20 +171,24 @@ export const MODS: ModInfo[] = [
     author: 'Estrella6066',
     version: '2.2.11',
     description: '逆重舰队与远航增强：优化舰队起飞、地图保留与机械师操作。',
+    settingsSource:
+      'Languages/ChineseSimplified/Keyed/GravshipFleetPro.xml · Source/GravshipFleetProMod.cs',
     settings: [
       {
         key: 'showBulkWorkModeGizmo',
         label: '显示全组模式快切条',
         kind: 'boolean',
         defaultValue: '开',
-        description: '在机械师控制组左侧显示纵列按钮，可一次设置全部分组的模式。',
+        description:
+          '打开后，机械师底栏的控制组左侧会出现一条纵向快切条，可把该机械师的全部分组一次设为工作、护卫、充电或休眠。',
       },
       {
         key: 'retainMapWhileAnotherEngineRemains',
         label: '还有其他逆重引擎时保留地图',
         kind: 'boolean',
         defaultValue: '开',
-        description: '关闭后退回原版：起飞即弃置当前地图。启用 Vanilla Gravship Expanded 时不生效。',
+        description:
+          '关闭后恢复原版行为：只要发射逆重飞船就弃置当前地图。启用 Vanilla Gravship Expanded 时不生效。',
       },
       {
         key: 'collapseDelayTicks',
@@ -177,7 +199,8 @@ export const MODS: ModInfo[] = [
         max: 600,
         step: 15,
         unit: 'tick',
-        description: '范围 0–600 tick（1 秒 = 60 tick）。启用 Vanilla Gravship Expanded 时不生效。',
+        description:
+          '厚岩顶生成后过多久坍塌（60 tick = 1 秒）。启用 Vanilla Gravship Expanded 时不生效。',
       },
     ],
   },
@@ -187,27 +210,31 @@ export const MODS: ModInfo[] = [
     author: 'Estrella6066',
     version: '2.0.5',
     description: '更好的灵能折跃门：折跃门货运、同地图自动寻路与视觉声音开关。',
+    settingsSource:
+      'Languages/ChineseSimplified (简体中文)/Keyed/SkipdoorFreight.xml · Source/SkipdoorFreightSettings.cs',
     settings: [
       {
         key: 'muteSkipdoor',
         label: '禁用折跃门背景声音',
         kind: 'boolean',
         defaultValue: '关',
-        description: '与原版灵能拓展设置里的 Mute Skipdoor Sound 共用同一项。',
+        description:
+          '原版灵能拓展自带的关闭折跃门背景声音设置，本模组与它共用同一项；未启用灵能拓展时不显示。',
       },
       {
         key: 'disableTeleportSound',
-        label: '禁用折跃门传送声音',
+        label: '禁用传送音效',
         kind: 'boolean',
         defaultValue: '关',
-        description: '关闭穿过折跃门与送货时的传送声；灵能跳越技能音效不受影响。',
+        description:
+          '关掉穿过折跃门、以及送货时播放的传送音效；灵能跳越技能音效不受影响。',
       },
       {
         key: 'disableDistortion',
         label: '禁用空间波动动画',
         kind: 'boolean',
         defaultValue: '关',
-        description: '不绘制折跃门上的空间波动，门的图案与内部流光仍显示。',
+        description: '不再绘制折跃门上的空间波动。门的图案和内部流光仍然保留。',
       },
     ],
   },
@@ -217,6 +244,8 @@ export const MODS: ModInfo[] = [
     author: 'Estrella6066',
     version: '0.2.0',
     description: '恒星系框架演示；开局「恒星系」页面可配置随机行星数量与世界参数范围。',
+    settingsSource:
+      'Languages/ChineseSimplified (简体中文)/Keyed/SSF_Demo.xml · Source/Page_ConfigureStarSystem.cs（开局配置页，不是 ModSettings）',
     settings: [
       {
         key: 'spawnSun',
@@ -227,7 +256,7 @@ export const MODS: ModInfo[] = [
       },
       {
         key: 'randomPlanetCount.min',
-        label: '随机行星数量下限',
+        label: '随机行星数量 · 最少',
         kind: 'number',
         defaultValue: '1',
         min: 0,
@@ -237,7 +266,7 @@ export const MODS: ModInfo[] = [
       },
       {
         key: 'randomPlanetCount.max',
-        label: '随机行星数量上限',
+        label: '随机行星数量 · 最多',
         kind: 'number',
         defaultValue: '2',
         min: 0,
@@ -287,7 +316,7 @@ export const MODS: ModInfo[] = [
       },
       {
         key: 'mapSize.min',
-        label: '地图边长下限',
+        label: '地图边长 · 最少',
         kind: 'number',
         defaultValue: '120',
         min: 75,
@@ -296,7 +325,7 @@ export const MODS: ModInfo[] = [
       },
       {
         key: 'mapSize.max',
-        label: '地图边长上限',
+        label: '地图边长 · 最多',
         kind: 'number',
         defaultValue: '180',
         min: 75,
@@ -323,7 +352,7 @@ export const MODS: ModInfo[] = [
       },
       {
         key: 'numChunks.min',
-        label: '岩核碎块下限',
+        label: '岩核碎块 · 最少',
         kind: 'number',
         defaultValue: '2',
         min: 1,
@@ -332,7 +361,7 @@ export const MODS: ModInfo[] = [
       },
       {
         key: 'numChunks.max',
-        label: '岩核碎块上限',
+        label: '岩核碎块 · 最多',
         kind: 'number',
         defaultValue: '4',
         min: 1,

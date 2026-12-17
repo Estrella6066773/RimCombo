@@ -1,9 +1,9 @@
-import { useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   INITIAL_COMBOS,
   INITIAL_INSTALLS,
   MODS,
-  MOD_BY_ID,
+  PLATFORM_LABEL,
   cloneConfig,
   initialActiveCombos,
   initialConfigs,
@@ -11,6 +11,12 @@ import {
   settingKey,
 } from './data'
 import { DirtyPromptDialog, SaveComboDialog, SwitchPreviewDialog } from './Dialogs'
+import { ModIcon, PlatformBadge, PlatformIcon } from './icons'
+import { ModImportDialog, type ImportedModEntry } from './ModImportDialog'
+import type { RawModFolder } from './localModImport'
+import { parseModFolders } from './modReader'
+import { MOTION, usePresence, usePresenceValue, waitMs } from './motion'
+import { AnimatedDetails, FormError } from './motion.tsx'
 import { VoicePanel } from './VoicePanel'
 import type { Combo, ConfigState, Install, ModInfo, SettingDef } from './types'
 
@@ -29,6 +35,7 @@ type ModalState =
   | { type: 'preview'; combo: Combo }
   | { type: 'dirty'; combo: Combo; via: 'gui' | 'voice' }
   | { type: 'path' }
+  | { type: 'import' }
   | null
 
 interface UndoState {
@@ -40,12 +47,6 @@ interface UndoState {
 interface Feedback {
   message: string
   canUndo: boolean
-}
-
-const PLATFORM_LABEL: Record<Install['platform'], string> = {
-  steam: 'Steam',
-  gog: 'GOG',
-  manual: '手动添加',
 }
 
 const PAGE_TITLES: Record<Page, string> = {
@@ -65,8 +66,8 @@ function nowLabel(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-function comboModNames(combo: Combo): string {
-  return combo.config.enabled.map((id) => MOD_BY_ID[id]?.name ?? id).join('、')
+function comboModNames(combo: Combo, byId: Record<string, ModInfo>): string {
+  return combo.config.enabled.map((id) => byId[id]?.name ?? id).join('、')
 }
 
 export default function App() {
@@ -79,6 +80,7 @@ export default function App() {
     () => initialActiveCombos()['install-steam'],
   )
   const [combos, setCombos] = useState<Combo[]>(() => INITIAL_COMBOS)
+  const [mods, setMods] = useState<ModInfo[]>(() => MODS)
   const [modal, setModal] = useState<ModalState>(null)
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [undo, setUndo] = useState<UndoState | null>(null)
@@ -86,10 +88,32 @@ export default function App() {
   const [scanning, setScanning] = useState(false)
   const [scanInfo, setScanInfo] = useState('')
   const [quickMenuOpen, setQuickMenuOpen] = useState(false)
+  /** 保留已读取的本地模组原始文件，用于之后单独导入翻译模组时重新匹配译文。 */
+  const [rawLocalFolders, setRawLocalFolders] = useState<RawModFolder[]>([])
+  /** 启动器界面语言：本地模组存在多个语言 Keyed/译文时，按它挑选。 */
+  const [uiLanguage, setUiLanguage] = useState('简体中文')
 
   const install = installs.find((i) => i.id === currentInstallId) ?? installs[0]
   const currentConfig = config
   const activeCombo = combos.find((c) => c.id === activeComboId) ?? null
+  const modById: Record<string, ModInfo> = Object.fromEntries(mods.map((m) => [m.id, m]))
+
+  // ---- 入场 / 离场动效的在场状态：离场会保留元素到与入场相同的时长后，再真正卸载 ----
+  const [shownPage, setShownPage] = useState<Page>(page)
+  const pageClosing = page !== shownPage
+  useEffect(() => {
+    if (!pageClosing) return
+    const timer = window.setTimeout(() => setShownPage(page), waitMs(MOTION.dur4))
+    return () => window.clearTimeout(timer)
+  }, [pageClosing, page])
+
+  const quickMenuPresence = usePresence(quickMenuOpen, MOTION.dur3)
+  const dockDirtyPresence = usePresence(dirty, MOTION.dur4)
+  const feedbackPresence = usePresenceValue<Feedback>(feedback, MOTION.dur4)
+  const voicePresence = usePresence(voiceOpen, MOTION.dur6)
+  const modalPresence = usePresenceValue<Exclude<ModalState, null>>(modal, MOTION.dur5)
+  const shownFeedback = feedbackPresence.value
+  const shownModal = modalPresence.value
 
   // ---- 编辑当前配置（任何编辑都会标记为未保存，并清除可撤销记录） ----
   function updateCurrentConfig(updater: (c: ConfigState) => ConfigState) {
@@ -120,6 +144,72 @@ export default function App() {
 
   function updateSetting(key: string, value: string) {
     updateCurrentConfig((c) => ({ ...c, settings: { ...c.settings, [key]: value } }))
+  }
+
+  function handleImportMods(entries: ImportedModEntry[], allRawFolders: RawModFolder[]) {
+    setRawLocalFolders(allRawFolders)
+    const importedMods = entries.map((e) => e.mod)
+    const existingIds = new Set(mods.map((m) => m.id))
+    setMods((prev) => {
+      const map = new Map(prev.map((m) => [m.id, m]))
+      for (const m of importedMods) map.set(m.id, m)
+      return [...map.values()]
+    })
+    // 只启用本次新增的模组；翻译模组排在普通模组之后，满足 loadAfter 的加载顺序。
+    const newMods = importedMods.filter((m) => !existingIds.has(m.id))
+    const orderedNewMods = [
+      ...newMods.filter((m) => !m.isTranslation),
+      ...newMods.filter((m) => m.isTranslation),
+    ]
+    const defaults: Record<string, string> = {}
+    for (const m of newMods) {
+      for (const s of m.settings) defaults[settingKey(m.id, s.key)] = s.defaultValue
+    }
+    updateCurrentConfig((c) => {
+      const enabled = [...c.enabled]
+      for (const m of orderedNewMods) {
+        if (!enabled.includes(m.id)) enabled.push(m.id)
+      }
+      return { enabled, settings: { ...defaults, ...c.settings } }
+    })
+    setModal(null)
+    const settingCount = newMods.reduce((n, m) => n + m.settings.length, 0)
+    const translatedMods = importedMods.filter((m) => (m.translations?.length ?? 0) > 0)
+    const updatedCount = importedMods.length - newMods.length
+    const parts = [`已从本地读取并启用 ${newMods.length} 个新模组，共提取 ${settingCount} 项设置`]
+    if (updatedCount > 0) parts.push(`同步更新 ${updatedCount} 个已读取模组`)
+    if (translatedMods.length > 0) {
+      const sources = [
+        ...new Set(translatedMods.flatMap((m) => (m.translations ?? []).map((t) => t.modName))),
+      ]
+      parts.push(`${translatedMods.length} 个模组已应用译文（来源：${sources.join('、')}）`)
+    }
+    setFeedback({
+      message: parts.join('；'),
+      canUndo: false,
+    })
+  }
+
+  /** 切换界面语言时，本地模组存在多个语言（Keyed / 译文）的话，立即按新界面语言重新挑选。 */
+  function handleUiLanguageChange(lang: string) {
+    setUiLanguage(lang)
+    if (rawLocalFolders.length === 0) {
+      setFeedback({ message: `界面语言已切换为「${lang}」`, canUndo: false })
+      return
+    }
+    const parsed = parseModFolders(rawLocalFolders, { language: lang })
+    const translated = parsed.filter((r) => (r.mod.translations?.length ?? 0) > 0).length
+    setMods((prev) => {
+      const map = new Map(prev.map((m) => [m.id, m]))
+      for (const r of parsed) map.set(r.mod.id, r.mod)
+      return [...map.values()]
+    })
+    setFeedback({
+      message: `界面语言已切换为「${lang}」，已按该语言重新匹配本地模组${
+        translated > 0 ? `（${translated} 个模组已应用译文）` : ''
+      }`,
+      canUndo: false,
+    })
   }
 
   // ---- 保存组合 ----
@@ -276,7 +366,7 @@ export default function App() {
     button.appendChild(ripple)
     const remove = () => ripple.remove()
     ripple.addEventListener('animationend', remove)
-    window.setTimeout(remove, 800)
+    window.setTimeout(remove, 540)
   }
 
   const navGroups: { label: string; items: { id: Page; label: string; hint?: string }[] }[] = [
@@ -335,7 +425,11 @@ export default function App() {
           <div className="dock-current">
             <span className="dock-label">当前组合</span>
             <span className="dock-combo">{activeCombo ? activeCombo.name : '自定义配置'}</span>
-            {dirty && <span className="dock-dirty">未保存</span>}
+            {dockDirtyPresence.mounted && (
+              <span className={`dock-dirty${dockDirtyPresence.closing ? ' is-closing' : ''}`}>
+                未保存
+              </span>
+            )}
           </div>
           <button type="button" className="dock-launch-btn" onClick={handleLaunch}>
             启动游戏
@@ -351,8 +445,12 @@ export default function App() {
               >
                 切换组合 {quickMenuOpen ? '▴' : '▾'}
               </button>
-              {quickMenuOpen && (
-                <div className="quick-menu" role="menu" aria-label="快速切换组合">
+              {quickMenuPresence.mounted && (
+                <div
+                  className={`quick-menu${quickMenuPresence.closing ? ' is-closing' : ''}`}
+                  role="menu"
+                  aria-label="快速切换组合"
+                >
                   {combos.map((c) => {
                     const isActive = c.id === activeComboId
                     return (
@@ -389,14 +487,16 @@ export default function App() {
         </div>
         <div className="sidebar-foot">
           <div className="small">原型 · 模拟数据</div>
-          <div className="small muted-light">不读写真实游戏目录</div>
+          <div className="small muted-light">可选读取本地模组文件夹</div>
         </div>
       </aside>
 
       <div className="main">
         <header className="topbar">
           <div className="topbar-title">
-            <h1 key={page}>{PAGE_TITLES[page]}</h1>
+            <h1 key={shownPage} className={pageClosing ? 'is-leaving' : undefined}>
+              {PAGE_TITLES[shownPage]}
+            </h1>
           </div>
           <div className="topbar-status">
             <span className="pill pill-plain">当前组合：{activeCombo ? activeCombo.name : '自定义配置'}</span>
@@ -406,11 +506,15 @@ export default function App() {
           </div>
         </header>
 
-        {feedback && (
-          <div className="banner" role="status" key={feedback.message}>
-            <span>{feedback.message}</span>
+        {feedbackPresence.mounted && shownFeedback && (
+          <div
+            className={`banner${feedbackPresence.closing ? ' is-closing' : ''}`}
+            role="status"
+            key={shownFeedback.message}
+          >
+            <span>{shownFeedback.message}</span>
             <div className="banner-actions">
-              {feedback.canUndo && undo && (
+              {shownFeedback.canUndo && undo && (
                 <button type="button" className="btn btn-small" onClick={handleUndo}>
                   撤销
                 </button>
@@ -427,13 +531,15 @@ export default function App() {
           </div>
         )}
 
-        <main className="content" key={page}>
-          {page === 'launch' && (
+        <main className={`content${pageClosing ? ' is-leaving' : ''}`} key={shownPage}>
+          {shownPage === 'launch' && (
             <LaunchPage
               install={install}
               activeCombo={activeCombo}
               config={currentConfig}
               dirty={dirty}
+              mods={mods}
+              modById={modById}
               onOpenPath={() => {
                 setScanInfo('')
                 setModal({ type: 'path' })
@@ -443,99 +549,118 @@ export default function App() {
               onVoiceClick={() => setVoiceOpen(true)}
             />
           )}
-          {page === 'combos' && (
+          {shownPage === 'combos' && (
             <CombosPage
               combos={combos}
               config={currentConfig}
               activeCombo={activeCombo}
               activeComboId={activeComboId}
               dirty={dirty}
+              modById={modById}
               onStartSwitch={startSwitchFromGui}
               onSaveClick={() => setModal({ type: 'save' })}
               onVoiceClick={() => setVoiceOpen(true)}
             />
           )}
-          {page === 'mods' && (
+          {shownPage === 'mods' && (
             <ModsPage
               config={currentConfig}
               dirty={dirty}
-              mods={MODS}
+              mods={mods}
               onToggle={toggleMod}
               onMove={moveMod}
               onSetting={updateSetting}
               onSaveClick={() => setModal({ type: 'save' })}
+              onOpenImport={() => setModal({ type: 'import' })}
             />
           )}
-          {page === 'settings' && (
+          {shownPage === 'settings' && (
             <SettingsPage
               install={install}
+              language={uiLanguage}
+              onLanguageChange={handleUiLanguageChange}
               onOpenPath={() => {
                 setScanInfo('')
                 setModal({ type: 'path' })
               }}
             />
           )}
-          {page !== 'launch' &&
-            page !== 'combos' &&
-            page !== 'mods' &&
-            page !== 'settings' && <PlaceholderPage page={page} />}
+          {shownPage !== 'launch' &&
+            shownPage !== 'combos' &&
+            shownPage !== 'mods' &&
+            shownPage !== 'settings' && <PlaceholderPage page={shownPage} />}
         </main>
       </div>
 
-      {voiceOpen && (
+      {voicePresence.mounted && (
         <VoicePanel
           combos={combos}
           currentConfig={currentConfig}
+          mods={mods}
           dirty={dirty}
+          closing={voicePresence.closing}
           onClose={() => setVoiceOpen(false)}
           onConfirm={handleVoiceConfirm}
           onUseGui={useGuiInstead}
         />
       )}
 
-      {modal?.type === 'save' && (
+      {modalPresence.mounted && shownModal?.type === 'save' && (
         <SaveComboDialog
           combos={combos}
           config={currentConfig}
-          mods={MODS}
-          defaultName={modal.returnTo ? `组合-${combos.length}` : ''}
+          mods={mods}
+          defaultName={shownModal.returnTo ? `组合-${combos.length}` : ''}
+          closing={modalPresence.closing}
           onCancel={() => setModal(null)}
           onSave={handleSaveCombo}
         />
       )}
-      {modal?.type === 'preview' && (
+      {modalPresence.mounted && shownModal?.type === 'preview' && (
         <SwitchPreviewDialog
-          combo={modal.combo}
+          combo={shownModal.combo}
           currentConfig={currentConfig}
-          mods={MODS}
+          mods={mods}
+          closing={modalPresence.closing}
           onCancel={() => setModal(null)}
-          onConfirm={() => applySwitch(modal.combo)}
+          onConfirm={() => applySwitch(shownModal.combo)}
         />
       )}
-      {modal?.type === 'dirty' && (
+      {modalPresence.mounted && shownModal?.type === 'dirty' && (
         <DirtyPromptDialog
-          combo={modal.combo}
-          via={modal.via}
+          combo={shownModal.combo}
+          via={shownModal.via}
+          closing={modalPresence.closing}
           onSaveCurrent={() =>
             setModal({
               type: 'save',
-              returnTo: { combo: modal.combo, via: modal.via },
+              returnTo: { combo: shownModal.combo, via: shownModal.via },
             })
           }
           onDiscard={handleDiscardAndContinue}
           onCancel={() => setModal(null)}
         />
       )}
-      {modal?.type === 'path' && (
+      {modalPresence.mounted && shownModal?.type === 'path' && (
         <PathDialog
           installs={installs}
           currentId={currentInstallId}
           scanning={scanning}
           scanInfo={scanInfo}
+          closing={modalPresence.closing}
           onRescan={handleScan}
           onApply={handlePathConfirm}
           onDelete={handleDeleteInstall}
           onCancel={() => setModal(null)}
+        />
+      )}
+      {modalPresence.mounted && shownModal?.type === 'import' && (
+        <ModImportDialog
+          closing={modalPresence.closing}
+          onCancel={() => setModal(null)}
+          onImport={handleImportMods}
+          existingRawFolders={rawLocalFolders}
+          uiLanguage={uiLanguage}
         />
       )}
     </div>
@@ -550,6 +675,7 @@ function CombosPage({
   activeCombo,
   activeComboId,
   dirty,
+  modById,
   onStartSwitch,
   onSaveClick,
   onVoiceClick,
@@ -559,6 +685,7 @@ function CombosPage({
   activeCombo: Combo | null
   activeComboId: string | null
   dirty: boolean
+  modById: Record<string, ModInfo>
   onStartSwitch: (combo: Combo) => void
   onSaveClick: () => void
   onVoiceClick: () => void
@@ -594,7 +721,8 @@ function CombosPage({
           ) : (
             config.enabled.map((id) => (
               <span className="chip-static" key={id}>
-                {MOD_BY_ID[id]?.name ?? id}
+                <ModIcon modId={id} name={modById[id]?.name ?? id} size={16} />
+                {modById[id]?.name ?? id}
               </span>
             ))
           )}
@@ -618,9 +746,16 @@ function CombosPage({
                   {isActive && <span className="pill pill-ok">当前使用中</span>}
                 </div>
                 <p className="muted small combo-note">{c.note}</p>
+                <div className="combo-mod-icons">
+                  {c.config.enabled.map((id) => (
+                    <span key={id} title={modById[id]?.name ?? id}>
+                      <ModIcon modId={id} name={modById[id]?.name ?? id} size={22} />
+                    </span>
+                  ))}
+                </div>
                 <p className="small">
                   <strong>启用 {c.config.enabled.length} 个：</strong>
-                  {comboModNames(c)}
+                  {comboModNames(c, modById)}
                 </p>
                 <p className="muted small">更新于 {c.updatedAt}</p>
                 <button
@@ -648,6 +783,7 @@ function ModsPage({
   onMove,
   onSetting,
   onSaveClick,
+  onOpenImport,
 }: {
   config: ConfigState
   dirty: boolean
@@ -656,6 +792,7 @@ function ModsPage({
   onMove: (index: number, delta: -1 | 1) => void
   onSetting: (key: string, value: string) => void
   onSaveClick: () => void
+  onOpenImport: () => void
 }) {
   const enabledSet = new Set(config.enabled)
   const disabledMods = mods.filter((m) => !enabledSet.has(m.id))
@@ -663,6 +800,19 @@ function ModsPage({
 
   return (
     <div className="stack">
+      <section className="panel mods-toolbar">
+        <div>
+          <h2>模组库</h2>
+          <p className="muted small">
+            共 {mods.length} 个模组。可以读取本地 mod 文件夹，解析其中的 About.xml、Keyed 语言 XML 与
+            C# 设置代码。
+          </p>
+        </div>
+        <button type="button" className="btn btn-primary" onClick={onOpenImport}>
+          读取本地模组…
+        </button>
+      </section>
+
       {dirty && (
         <div className="note note-warn" role="status">
           <span>当前有未保存的改动。切换组合前，请先把当前配置保存为组合。</span>
@@ -689,10 +839,16 @@ function ModsPage({
                   <div className="mod-order" aria-label={`加载顺序第 ${index + 1}`}>
                     {index + 1}
                   </div>
+                  <ModIcon modId={id} name={mod.name} size={36} />
                   <div className="mod-main">
                     <div className="mod-title-row">
                       <strong>{mod.name}</strong>
                       <span className="muted small">v{mod.version}</span>
+                      {mod.importedFrom && <span className="pill pill-plain">本地读取</span>}
+                      {mod.isTranslation && <span className="pill pill-trans">翻译模组</span>}
+                      {(mod.translations?.length ?? 0) > 0 && (
+                        <span className="pill pill-trans">已应用译文</span>
+                      )}
                     </div>
                     <p className="muted small mod-desc">
                       {mod.author} · {mod.description}
@@ -749,10 +905,17 @@ function ModsPage({
           <ul className="mod-list">
             {disabledMods.map((mod) => (
               <li key={mod.id} className="mod-row mod-row-off">
+                <span className="mod-order-spacer" aria-hidden="true" />
+                <ModIcon modId={mod.id} name={mod.name} size={36} />
                 <div className="mod-main">
                   <div className="mod-title-row">
                     <strong>{mod.name}</strong>
                     <span className="muted small">v{mod.version}</span>
+                    {mod.importedFrom && <span className="pill pill-plain">本地读取</span>}
+                    {mod.isTranslation && <span className="pill pill-trans">翻译模组</span>}
+                    {(mod.translations?.length ?? 0) > 0 && (
+                      <span className="pill pill-trans">已应用译文</span>
+                    )}
                   </div>
                   <p className="muted small mod-desc">
                     {mod.author} · {mod.description}
@@ -797,10 +960,26 @@ function ModSettingsSection({
   disabledMod?: boolean
 }) {
   if (mod.settings.length === 0) {
+    const targets = mod.translationTargets ?? []
     return (
-      <p className="mod-settings-empty muted small">
-        {mod.settingsNote ?? '该模组没有可调整的模组设置项。'}
-      </p>
+      <div className="mod-settings-empty-wrap">
+        <p className="mod-settings-empty muted small">
+          {mod.settingsNote ?? '该模组没有可调整的模组设置项。'}
+        </p>
+        {targets.length > 0 && (
+          <p className="mod-translation-target small">
+            <strong>提供译文：</strong>
+            {targets
+              .map(
+                (t) =>
+                  `「${t.modName}」${
+                    t.translatedSettings !== undefined ? `（翻译 ${t.translatedSettings} 项设置）` : ''
+                  }`,
+              )
+              .join('、')}
+          </p>
+        )}
+      </div>
     )
   }
 
@@ -811,12 +990,16 @@ function ModSettingsSection({
   }
 
   return (
-    <details className="mod-settings">
-      <summary>
-        设置（{mod.settings.length} 项
-        {modifiedCount > 0 ? ` · 已修改 ${modifiedCount} 项` : ''}
-        {disabledMod ? ' · 启用后生效' : ''}）
-      </summary>
+    <AnimatedDetails
+      className="mod-settings"
+      summary={
+        <>
+          设置（{mod.settings.length} 项
+          {modifiedCount > 0 ? ` · 已修改 ${modifiedCount} 项` : ''}
+          {disabledMod ? ' · 启用后生效' : ''}）
+        </>
+      }
+    >
       <div className="settings-grid">
         {mod.settings.map((setting) => {
           const key = settingKey(mod.id, setting.key)
@@ -842,7 +1025,29 @@ function ModSettingsSection({
           )
         })}
       </div>
-    </details>
+      {mod.translations && mod.translations.length > 0 && (
+        <div className="settings-translation small">
+          <strong>译文来源</strong>
+          {mod.translations.map((t) => (
+            <div key={`${t.folderName}-${t.packageId ?? t.modName}`} className="translation-source-item">
+              <span>
+                {t.modName}
+                {t.author ? `（${t.author}）` : ''} · 文件夹 <code>{t.folderName}</code> · 语言{' '}
+                <code>{t.language}</code>
+              </span>
+              <span className="translation-files">
+                <code>{t.files.join('、')}</code>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {mod.settingsSource && (
+        <p className="settings-source muted small">
+          读取自：<code>{mod.settingsSource}</code>
+        </p>
+      )}
+    </AnimatedDetails>
   )
 }
 
@@ -862,10 +1067,21 @@ function SettingControl({
   onChange: (key: string, value: string) => void
 }) {
   const kind = setting.kind ?? 'select'
+  const modifiedTag = usePresence(modified, MOTION.dur4)
   const labelNode = (
     <span className="setting-label">
       {setting.label}
-      {modified && <span className="tag-modified">已修改</span>}
+      {setting.translation && (
+        <span
+          className="tag-translated"
+          title={`译文来源：${setting.translation.modName}（文件夹 ${setting.translation.folderName}）· ${setting.translation.files.join('、')}`}
+        >
+          译自 {setting.translation.modName}
+        </span>
+      )}
+      {modifiedTag.mounted && (
+        <span className={`tag-modified${modifiedTag.closing ? ' is-closing' : ''}`}>已修改</span>
+      )}
     </span>
   )
   const descNode = setting.description && (
@@ -924,6 +1140,22 @@ function SettingControl({
     )
   }
 
+  if (kind === 'text') {
+    return (
+      <label className={`setting-field ${enabled ? '' : 'is-disabled'}`}>
+        {labelNode}
+        <input
+          type="text"
+          value={value}
+          disabled={!enabled}
+          onChange={(e) => onChange(settingKey, e.target.value)}
+        />
+        {descNode}
+        {disabledNode}
+      </label>
+    )
+  }
+
   return (
     <label className={`setting-field ${enabled ? '' : 'is-disabled'}`}>
       {labelNode}
@@ -975,6 +1207,8 @@ function LaunchPage({
   activeCombo,
   config,
   dirty,
+  mods,
+  modById,
   onOpenPath,
   onGoCombos,
   onSaveClick,
@@ -984,6 +1218,8 @@ function LaunchPage({
   activeCombo: Combo | null
   config: ConfigState
   dirty: boolean
+  mods: ModInfo[]
+  modById: Record<string, ModInfo>
   onOpenPath: () => void
   onGoCombos: () => void
   onSaveClick: () => void
@@ -991,11 +1227,11 @@ function LaunchPage({
 }) {
   const enabledCount = config.enabled.length
   let modifiedSettingCount = 0
-  for (const mod of MODS) {
+  for (const mod of mods) {
     if (!config.enabled.includes(mod.id)) continue
     for (const s of mod.settings) {
       const value = config.settings[`${mod.id}:${s.key}`] ?? s.defaultValue
-      if (isModifiedSetting(mod.id, s.key, value, MODS)) modifiedSettingCount++
+      if (isModifiedSetting(mod.id, s.key, value, mods)) modifiedSettingCount++
     }
   }
   return (
@@ -1017,7 +1253,8 @@ function LaunchPage({
           <span className="muted small">已启用（按加载顺序）：</span>
           {config.enabled.map((id) => (
             <span className="chip-static" key={id}>
-              {MOD_BY_ID[id]?.name ?? id}
+              <ModIcon modId={id} name={modById[id]?.name ?? id} size={16} />
+              {modById[id]?.name ?? id}
             </span>
           ))}
         </div>
@@ -1038,7 +1275,7 @@ function LaunchPage({
         <div className="launch-path-row">
           <span className="muted small">启动路径：</span>
           <span className="launch-path-text">
-            <span className="platform-badge">{PLATFORM_LABEL[install.platform]}</span> {install.path}
+            <PlatformBadge platform={install.platform} /> {install.path}
           </span>
           <button type="button" className="link-btn" onClick={onOpenPath}>
             更改启动路径
@@ -1057,6 +1294,7 @@ function PathDialog({
   currentId,
   scanning,
   scanInfo,
+  closing = false,
   onRescan,
   onApply,
   onDelete,
@@ -1066,6 +1304,7 @@ function PathDialog({
   currentId: string
   scanning: boolean
   scanInfo: string
+  closing?: boolean
   onRescan: () => void
   onApply: (install: Install, isNew: boolean) => void
   onDelete: (id: string) => void
@@ -1074,6 +1313,7 @@ function PathDialog({
   const [selectedId, setSelectedId] = useState(currentId)
   const [manualPath, setManualPath] = useState('')
   const [error, setError] = useState('')
+  const scanInfoPresence = usePresenceValue(scanInfo || null, MOTION.dur3)
 
   // 删除条目后，若选中的条目已不存在，则回退到当前生效路径。
   const effectiveSelectedId = installs.some((i) => i.id === selectedId) ? selectedId : currentId
@@ -1118,7 +1358,7 @@ function PathDialog({
   }
 
   return (
-    <div className="modal-backdrop" role="presentation">
+    <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="presentation">
       <div className="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="path-title">
         <h2 id="path-title">更改启动路径</h2>
         <p className="muted">
@@ -1142,7 +1382,7 @@ function PathDialog({
                 />
                 <span className="path-option-main">
                   <span className="path-option-head">
-                    <span className="platform-badge">{PLATFORM_LABEL[ins.platform]}</span>
+                    <PlatformBadge platform={ins.platform} />
                     <span className="muted small">{ins.version}</span>
                     {ins.id === currentId && <span className="pill pill-ok">当前</span>}
                   </span>
@@ -1171,9 +1411,12 @@ function PathDialog({
           })}
         </div>
 
-        {scanInfo && (
-          <p className="scan-info" role="status">
-            {scanInfo}
+        {scanInfoPresence.mounted && scanInfoPresence.value && (
+          <p
+            className={`scan-info${scanInfoPresence.closing ? ' is-closing' : ''}`}
+            role="status"
+          >
+            {scanInfoPresence.value}
           </p>
         )}
 
@@ -1183,8 +1426,10 @@ function PathDialog({
             找不到自动扫描的结果时，可以直接填写 RimWorld 游戏文件夹（即包含
             <code>RimWorldWin64.exe</code> 的 <strong>RimWorld</strong> 文件夹）的完整路径。
           </p>
-          <details className="path-guide">
-            <summary>怎么找到 RimWorld 文件夹？（Steam / GOG / 手动安装）</summary>
+          <AnimatedDetails
+            className="path-guide"
+            summary="怎么找到 RimWorld 文件夹？（Steam / GOG / 手动安装）"
+          >
             <ul className="diff-list">
               <li>
                 <strong>Steam</strong>：库 → 右键「RimWorld」→ 管理 → 浏览本地文件；常见位置是
@@ -1200,7 +1445,7 @@ function PathDialog({
                 <code>RimWorldMac.app</code> / <code>RimWorldWin64</code> 可执行文件）。
               </li>
             </ul>
-          </details>
+          </AnimatedDetails>
           <label className="field">
             <span>RimWorld 文件夹路径</span>
             <input
@@ -1218,11 +1463,7 @@ function PathDialog({
           </p>
         </div>
 
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+        <FormError message={error} />
 
         <div className="modal-actions">
           <button type="button" className="btn btn-primary" onClick={confirm}>
@@ -1247,12 +1488,15 @@ function PathDialog({
 
 function SettingsPage({
   install,
+  language,
+  onLanguageChange,
   onOpenPath,
 }: {
   install: Install
+  language: string
+  onLanguageChange: (language: string) => void
   onOpenPath: () => void
 }) {
-  const [language, setLanguage] = useState('简体中文')
   const [minimizeOnClose, setMinimizeOnClose] = useState(true)
   const [checkUpdates, setCheckUpdates] = useState(true)
   return (
@@ -1266,7 +1510,12 @@ function SettingsPage({
               <strong>启动路径</strong>
               <span className="muted small settings-desc">
                 全局只使用这一条路径启动环世界（
-                {install.platform === 'manual' ? '手动设置' : `${PLATFORM_LABEL[install.platform]} 自动发现`}
+                <span className="settings-platform">
+                  <PlatformIcon platform={install.platform} size={12} />
+                  {install.platform === 'manual'
+                    ? '手动设置'
+                    : `${PLATFORM_LABEL[install.platform]} 自动发现`}
+                </span>
                 ）。一般不需要改动。
               </span>
               <span className="install-path settings-path">{install.path}</span>
@@ -1278,9 +1527,11 @@ function SettingsPage({
           <label className="settings-row">
             <span>
               <strong>界面语言</strong>
-              <span className="muted small settings-desc">显示界面的语言。</span>
+              <span className="muted small settings-desc">
+                显示界面的语言；当模组或翻译模组包含多个语言目录时，也按这里的设置挑选对应语言的设置文案与译文。
+              </span>
             </span>
-            <select value={language} onChange={(e) => setLanguage(e.target.value)}>
+            <select value={language} onChange={(e) => onLanguageChange(e.target.value)}>
               <option value="简体中文">简体中文</option>
               <option value="English">English</option>
             </select>

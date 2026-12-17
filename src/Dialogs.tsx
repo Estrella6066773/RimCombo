@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { MOD_BY_ID, isModifiedSetting } from './data'
+import { isModifiedSetting } from './data'
 import { computeDiff } from './logic'
 import { DiffView } from './DiffView'
+import { FormError } from './motion.tsx'
 import type { Combo, ConfigState, ModInfo } from './types'
 
 export function SaveComboDialog({
@@ -9,6 +10,7 @@ export function SaveComboDialog({
   config,
   mods,
   defaultName,
+  closing = false,
   onCancel,
   onSave,
 }: {
@@ -16,11 +18,13 @@ export function SaveComboDialog({
   config: ConfigState
   mods: ModInfo[]
   defaultName?: string
+  closing?: boolean
   onCancel: () => void
   onSave: (name: string) => void
 }) {
   const [name, setName] = useState(defaultName ?? '')
   const [error, setError] = useState('')
+  const modById: Record<string, ModInfo> = Object.fromEntries(mods.map((m) => [m.id, m]))
 
   const modifiedSettings: string[] = []
   for (const mod of mods) {
@@ -46,7 +50,7 @@ export function SaveComboDialog({
   }
 
   return (
-    <div className="modal-backdrop" role="presentation">
+    <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="presentation">
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="save-combo-title">
         <h2 id="save-combo-title">保存当前配置为组合</h2>
         <label className="field">
@@ -65,11 +69,7 @@ export function SaveComboDialog({
             aria-invalid={!!error}
           />
         </label>
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+        <FormError message={error} />
         <div className="save-preview">
           <div className="diff-title">将保存的内容</div>
           <p className="save-summary">
@@ -77,7 +77,7 @@ export function SaveComboDialog({
           </p>
           <p className="save-modlist">
             {config.enabled.length > 0
-              ? config.enabled.map((id) => MOD_BY_ID[id]?.name ?? id).join(' → ')
+              ? config.enabled.map((id) => modById[id]?.name ?? id).join(' → ')
               : '（未启用任何模组）'}
           </p>
           <p className="save-summary">
@@ -108,18 +108,20 @@ export function SwitchPreviewDialog({
   combo,
   currentConfig,
   mods,
+  closing = false,
   onCancel,
   onConfirm,
 }: {
   combo: Combo
   currentConfig: ConfigState
   mods: ModInfo[]
+  closing?: boolean
   onCancel: () => void
   onConfirm: () => void
 }) {
   const diff = computeDiff(currentConfig, combo.config, mods)
   return (
-    <div className="modal-backdrop" role="presentation">
+    <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="presentation">
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="preview-title">
         <h2 id="preview-title">切换到「{combo.name}」</h2>
         <p className="muted">确认后立即生效；生效后可用「撤销」回到切换前的配置。</p>
@@ -140,18 +142,20 @@ export function SwitchPreviewDialog({
 export function DirtyPromptDialog({
   combo,
   via,
+  closing = false,
   onSaveCurrent,
   onDiscard,
   onCancel,
 }: {
   combo: Combo
   via: 'gui' | 'voice'
+  closing?: boolean
   onSaveCurrent: () => void
   onDiscard: () => void
   onCancel: () => void
 }) {
   return (
-    <div className="modal-backdrop" role="presentation">
+    <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="presentation">
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="dirty-title">
         <h2 id="dirty-title">当前有未保存的改动</h2>
         <p>

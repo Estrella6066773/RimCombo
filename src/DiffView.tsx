@@ -1,3 +1,4 @@
+import { ModIcon } from './icons'
 import type { ConfigDiff } from './types'
 
 /** 切换预览/语音确认里共用的变更清单。 */
@@ -13,7 +14,8 @@ export function DiffView({ diff }: { diff: ConfigDiff }) {
           <ul className="diff-list">
             {diff.added.map((m) => (
               <li key={m.id}>
-                <span className="tag tag-add">+</span> {m.name}
+                <span className="tag tag-add">+</span>
+                <ModIcon modId={m.id} name={m.name} size={18} /> {m.name}
                 <span className="muted"> v{m.version}</span>
               </li>
             ))}
@@ -26,7 +28,8 @@ export function DiffView({ diff }: { diff: ConfigDiff }) {
           <ul className="diff-list">
             {diff.removed.map((m) => (
               <li key={m.id}>
-                <span className="tag tag-remove">−</span> {m.name}
+                <span className="tag tag-remove">−</span>
+                <ModIcon modId={m.id} name={m.name} size={18} /> {m.name}
                 <span className="muted"> v{m.version}</span>
               </li>
             ))}

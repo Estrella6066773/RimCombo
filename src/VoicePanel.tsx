@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { computeDiff, matchVoiceCommand } from './logic'
 import { DiffView } from './DiffView'
-import { MODS } from './data'
-import type { Combo, ConfigState } from './types'
+import { MOTION } from './motion'
+import { PresenceSwitch } from './motion.tsx'
+import type { Combo, ConfigState, ModInfo } from './types'
 
 type Phase =
   | 'idle'
@@ -22,14 +23,18 @@ type Phase =
 export function VoicePanel({
   combos,
   currentConfig,
+  mods,
   dirty,
+  closing = false,
   onClose,
   onConfirm,
   onUseGui,
 }: {
   combos: Combo[]
   currentConfig: ConfigState
+  mods: ModInfo[]
   dirty: boolean
+  closing?: boolean
   onClose: () => void
   onConfirm: (combo: Combo) => void
   onUseGui: () => void
@@ -74,7 +79,12 @@ export function VoicePanel({
   const demoTargets = ['切到测试-B', '切到测试', '切到旧版整合', '帮我改排序']
 
   return (
-    <div className="voice-panel" role="dialog" aria-modal="true" aria-labelledby="voice-title">
+    <div
+      className={`voice-panel${closing ? ' is-closing' : ''}`}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="voice-title"
+    >
       <div className="voice-header">
         <h2 id="voice-title">语音切换组合</h2>
         <button type="button" className="icon-btn" aria-label="关闭语音面板" onClick={onClose}>
@@ -106,113 +116,118 @@ export function VoicePanel({
           )}
         </div>
 
-        {phase === 'listening' && (
-          <div className="voice-result">
-            <p>正在听…（原型中由下方巫师输入填入识别结果）</p>
-          </div>
-        )}
+        <PresenceSwitch
+          switchKey={phase}
+          durationMs={MOTION.dur3}
+          className="voice-result"
+          role={
+            phase === 'matched' || phase === 'listening' || phase === 'idle'
+              ? undefined
+              : 'alert'
+          }
+        >
+          {phase === 'listening' && <p>正在听…（原型中由下方巫师输入填入识别结果）</p>}
 
-        {phase === 'matched' && matched && (
-          <div className="voice-result">
-            <p className="voice-match">
-              匹配到组合：<strong>「{matched.name}」</strong>
-            </p>
-            {dirty && (
-              <p className="warn-inline">当前有未保存的改动，确认时会先询问如何处理。</p>
-            )}
-            <DiffView diff={computeDiff(currentConfig, matched.config, MODS)} />
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => onConfirm(matched)}
-              >
-                确认切换
-              </button>
-              <button type="button" className="btn" onClick={startListening}>
-                取消，重新说
-              </button>
-            </div>
-          </div>
-        )}
-
-        {phase === 'ambiguous' && (
-          <div className="voice-result" role="alert">
-            <p>
-              匹配到多个组合（{candidates.length} 个），没有执行切换。请说清楚一点，或直接点选：
-            </p>
-            <ul className="diff-list">
-              {candidates.map((c) => (
-                <li key={c.id}>
-                  <button
-                    type="button"
-                    className="link-btn"
-                    onClick={() => {
-                      setMatched(c)
-                      setPhase('matched')
-                    }}
-                  >
-                    {c.name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <div className="modal-actions">
-              <button type="button" className="btn" onClick={startListening}>
-                重新说
-              </button>
-              <button type="button" className="btn" onClick={onUseGui}>
-                改用界面选择
-              </button>
-            </div>
-          </div>
-        )}
-
-        {(phase === 'unclear' || phase === 'no-match' || phase === 'out-of-scope') && (
-          <div className="voice-result" role="alert">
-            {phase === 'unclear' && <p>没有听清，请再说一次。</p>}
-            {phase === 'no-match' && (
-              <p>
-                没有找到叫「{target || lastHeard}」的组合。已保存的组合有：
-                {combos.map((c) => c.name).join('、')}。
+          {phase === 'matched' && matched && (
+            <>
+              <p className="voice-match">
+                匹配到组合：<strong>「{matched.name}」</strong>
               </p>
-            )}
-            {phase === 'out-of-scope' && (
+              {dirty && (
+                <p className="warn-inline">当前有未保存的改动，确认时会先询问如何处理。</p>
+              )}
+              <DiffView diff={computeDiff(currentConfig, matched.config, mods)} />
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onConfirm(matched)}
+                >
+                  确认切换
+                </button>
+                <button type="button" className="btn" onClick={startListening}>
+                  取消，重新说
+                </button>
+              </div>
+            </>
+          )}
+
+          {phase === 'ambiguous' && (
+            <>
               <p>
-                语音只用来切换已保存的组合。修改排序/设置、删除组合、发布或上传请用界面操作，本次没有执行任何改动。
+                匹配到多个组合（{candidates.length} 个），没有执行切换。请说清楚一点，或直接点选：
               </p>
-            )}
-            <div className="modal-actions">
-              <button type="button" className="btn btn-primary" onClick={startListening}>
-                重新说
-              </button>
-              <button type="button" className="btn" onClick={onUseGui}>
-                改用界面选择
-              </button>
-            </div>
-          </div>
-        )}
+              <ul className="diff-list">
+                {candidates.map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => {
+                        setMatched(c)
+                        setPhase('matched')
+                      }}
+                    >
+                      {c.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="modal-actions">
+                <button type="button" className="btn" onClick={startListening}>
+                  重新说
+                </button>
+                <button type="button" className="btn" onClick={onUseGui}>
+                  改用界面选择
+                </button>
+              </div>
+            </>
+          )}
 
-        {phase === 'mic-denied' && (
-          <div className="voice-result" role="alert">
-            <p>无法使用麦克风：权限被拒绝，或麦克风正被占用。</p>
-            <p className="muted">可以重试麦克风，或直接用界面切换，当前配置没有改变。</p>
-            <div className="modal-actions">
-              <button type="button" className="btn btn-primary" onClick={startListening}>
-                重试麦克风
-              </button>
-              <button type="button" className="btn" onClick={onUseGui}>
-                改用界面选择
-              </button>
-            </div>
-          </div>
-        )}
+          {(phase === 'unclear' || phase === 'no-match' || phase === 'out-of-scope') && (
+            <>
+              {phase === 'unclear' && <p>没有听清，请再说一次。</p>}
+              {phase === 'no-match' && (
+                <p>
+                  没有找到叫「{target || lastHeard}」的组合。已保存的组合有：
+                  {combos.map((c) => c.name).join('、')}。
+                </p>
+              )}
+              {phase === 'out-of-scope' && (
+                <p>
+                  语音只用来切换已保存的组合。修改排序/设置、删除组合、发布或上传请用界面操作，本次没有执行任何改动。
+                </p>
+              )}
+              <div className="modal-actions">
+                <button type="button" className="btn btn-primary" onClick={startListening}>
+                  重新说
+                </button>
+                <button type="button" className="btn" onClick={onUseGui}>
+                  改用界面选择
+                </button>
+              </div>
+            </>
+          )}
 
-        {phase === 'idle' && (
-          <div className="voice-result">
+          {phase === 'mic-denied' && (
+            <>
+              <p>无法使用麦克风：权限被拒绝，或麦克风正被占用。</p>
+              <p className="muted">可以重试麦克风，或直接用界面切换，当前配置没有改变。</p>
+              <div className="modal-actions">
+                <button type="button" className="btn btn-primary" onClick={startListening}>
+                  重试麦克风
+                </button>
+                <button type="button" className="btn" onClick={onUseGui}>
+                  改用界面选择
+                </button>
+              </div>
+            </>
+          )}
+
+          {phase === 'idle' && (
             <p className="muted">尚未开始听。点击上方麦克风按钮，或由巫师在下方填入识别结果。</p>
-          </div>
-        )}
+          )}
+        </PresenceSwitch>
 
         <div className="wizard-demo">
           <div className="wizard-title">原型演示：巫师输入（模拟语音识别结果）</div>
