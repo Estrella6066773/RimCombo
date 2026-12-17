@@ -93,6 +93,44 @@ export interface Install {
   version: string
 }
 
+/** 简介编辑页的本地草稿：名称与说明文本（对应 About.xml 的 name / description）。 */
+export interface AboutDraft {
+  name: string
+  description: string
+}
+
+/** 版本管理中的单个文件条目，用来计算两个本地版本之间的差异（模拟数据）。 */
+export interface VersionFile {
+  path: string
+  size: string
+  hash: string
+}
+
+/** 本地模组的一条版本记录（模拟数据，不读写真实文件）。 */
+export interface ModVersionRecord {
+  id: string
+  version: string
+  date: string
+  note: string
+  files: VersionFile[]
+}
+
+/** 本地模组仓库的一条 git 提交记录（模拟数据，不调用真实 git）。 */
+export interface GitCommit {
+  id: string
+  hash: string
+  subject: string
+  author: string
+  date: string
+}
+
+/** 发布与上传页用到的模组元数据（模拟数据）。 */
+export interface PublishMeta {
+  packageId: string
+  dependencies: string[]
+  workshopId?: string
+}
+
 export interface SettingChange {
   settingKey: string
   modId: string

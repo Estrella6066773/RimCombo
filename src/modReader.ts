@@ -193,17 +193,45 @@ function stripHtml(raw: string): string {
     .replace(/&quot;/g, '"')
 }
 
-function summarizeDescription(raw: string): string {
-  const plain = stripHtml(raw)
-    .replace(/\r\n/g, '\n')
+/**
+ * 读取 <description> 的完整文本并保留回车/分段。
+ * 既兼容 CDATA 里的 HTML（<br>、<p>），也兼容 XML 中真实的换行与块级标签；
+ * 导入阶段不再把简介压成单行或按字数硬截断，列表的统一截断（2 行 + 悬浮全文）交给界面处理。
+ */
+function descriptionTextFromXml(element: Element | undefined): string {
+  if (!element) return ''
+  const chunks: string[] = []
+  const blockTag = /^(p|div|li|h[1-6]|ul|ol|tr|blockquote|pre)$/i
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) {
+      chunks.push(node.nodeValue ?? '')
+      return
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return
+    const el = node as Element
+    const tag = el.tagName
+    if (/^br$/i.test(tag)) {
+      chunks.push('\n')
+      return
+    }
+    if (/^(script|style)$/i.test(tag)) return
+    const block = blockTag.test(tag)
+    if (block) chunks.push('\n')
+    for (const child of Array.from(el.childNodes)) walk(child)
+    if (block) chunks.push('\n')
+  }
+  walk(element)
+  return chunks.join('')
+}
+
+function normalizeDescription(raw: string): string {
+  return stripHtml(raw)
+    .replace(/\r\n?/g, '\n')
     .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .filter((line) => !/^(简介|Overview|功能|Features|注意|Notes|更新日志|Changelog|反馈|Feedback)$/i.test(line))
-  const body = plain.join('\n')
-  const firstParagraph = plain.find((line) => line.length > 12) ?? body
-  const oneLine = (firstParagraph || '').replace(/\s+/g, ' ').trim()
-  return oneLine.length > 140 ? `${oneLine.slice(0, 140)}…` : oneLine
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 function directChildElements(parent: Element, tag: string): Element[] {
@@ -253,13 +281,15 @@ function parseAboutInfo(files: ModFile[], folderName: string): AboutInfo {
 
   const root = doc.documentElement
   const version = firstChildText(root, 'modVersion') || firstChildText(root, 'version') || '未标注版本'
+  const descriptionEl = directChildElements(root, 'description')[0]
   return {
     found: true,
     name: firstChildText(root, 'name') || folderName,
     author: firstChildText(root, 'author') || '未知作者',
     packageId: firstChildText(root, 'packageId'),
     version,
-    description: summarizeDescription(firstChildText(root, 'description')) || '（About.xml 未填写简介）',
+    description:
+      normalizeDescription(descriptionTextFromXml(descriptionEl)) || '（About.xml 未填写简介）',
     loadAfter: childListText(root, 'loadAfter'),
     modDependencies: childPackageList(root, 'modDependencies'),
     loadBefore: childListText(root, 'loadBefore'),

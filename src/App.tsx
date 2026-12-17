@@ -1,34 +1,46 @@
-import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
+import { createPortal } from 'react-dom'
+import {
+  GIT_COMMITS,
   INITIAL_COMBOS,
   INITIAL_INSTALLS,
   MODS,
+  MOD_VERSION_HISTORY,
   PLATFORM_LABEL,
   cloneConfig,
   initialActiveCombos,
   initialConfigs,
+  initialGitHeads,
+  initialVersionIds,
   isModifiedSetting,
   settingKey,
 } from './data'
+import { DeveloperWorkspace, type DevModuleKey } from './DeveloperPages'
 import { DirtyPromptDialog, SaveComboDialog, SwitchPreviewDialog } from './Dialogs'
 import { ModIcon, PlatformBadge, PlatformIcon } from './icons'
 import { ModImportDialog, type ImportedModEntry } from './ModImportDialog'
 import type { RawModFolder } from './localModImport'
 import { parseModFolders } from './modReader'
 import { MOTION, usePresence, usePresenceValue, waitMs } from './motion'
-import { AnimatedDetails, FormError } from './motion.tsx'
+import {
+  AnimatedDetails,
+  AnimatedSelect,
+  FormError,
+  type DetailsPhase,
+} from './motion.tsx'
 import { VoicePanel } from './VoicePanel'
-import type { Combo, ConfigState, Install, ModInfo, SettingDef } from './types'
+import type { AboutDraft, Combo, ConfigState, Install, ModInfo, SettingDef } from './types'
 
-type Page =
-  | 'launch'
-  | 'combos'
-  | 'mods'
-  | 'settings'
-  | 'versions'
-  | 'git'
-  | 'about'
-  | 'publish'
+type Page = 'launch' | 'combos' | 'mods' | 'settings' | 'dev'
 
 type ModalState =
   | { type: 'save'; returnTo?: { combo: Combo; via: 'gui' | 'voice' } }
@@ -38,11 +50,24 @@ type ModalState =
   | { type: 'import' }
   | null
 
-interface UndoState {
-  config: ConfigState
-  activeComboId: string | null
-  dirty: boolean
-}
+type UndoState =
+  | {
+      kind: 'combo'
+      config: ConfigState
+      activeComboId: string | null
+      dirty: boolean
+    }
+  | {
+      kind: 'git'
+      modId: string
+      headId: string
+    }
+  | {
+      kind: 'rollback'
+      modId: string
+      versionId: string
+      prevModVersion: string
+    }
 
 interface Feedback {
   message: string
@@ -54,10 +79,7 @@ const PAGE_TITLES: Record<Page, string> = {
   combos: '组合',
   mods: 'Mod',
   settings: '设置',
-  versions: '版本管理',
-  git: 'git 版本',
-  about: '简介编辑',
-  publish: '发布与上传',
+  dev: '模组开发',
 }
 
 function nowLabel(): string {
@@ -68,6 +90,21 @@ function nowLabel(): string {
 
 function comboModNames(combo: Combo, byId: Record<string, ModInfo>): string {
   return combo.config.enabled.map((id) => byId[id]?.name ?? id).join('、')
+}
+
+/** 「未启用」列的可见顺序：优先沿用用户拖拽/双击产生的顺序，新出现的未启用模组补到末尾。 */
+function visibleDisabledIds(order: string[], enabled: string[], list: ModInfo[]): string[] {
+  const enabledSet = new Set(enabled)
+  const known = new Set(list.map((m) => m.id))
+  const result = order.filter((id) => known.has(id) && !enabledSet.has(id))
+  const seen = new Set(result)
+  for (const mod of list) {
+    if (!enabledSet.has(mod.id) && !seen.has(mod.id)) {
+      result.push(mod.id)
+      seen.add(mod.id)
+    }
+  }
+  return result
 }
 
 export default function App() {
@@ -81,22 +118,43 @@ export default function App() {
   )
   const [combos, setCombos] = useState<Combo[]>(() => INITIAL_COMBOS)
   const [mods, setMods] = useState<ModInfo[]>(() => MODS)
+  /** 「未启用」列的显示顺序（仅用于界面排序，不写入组合配置）。 */
+  const [disabledOrder, setDisabledOrder] = useState<string[]>(() => MODS.map((m) => m.id))
   const [modal, setModal] = useState<ModalState>(null)
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [undo, setUndo] = useState<UndoState | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [scanning, setScanning] = useState(false)
   const [scanInfo, setScanInfo] = useState('')
+  const [refreshingMods, setRefreshingMods] = useState(false)
   const [quickMenuOpen, setQuickMenuOpen] = useState(false)
   /** 保留已读取的本地模组原始文件，用于之后单独导入翻译模组时重新匹配译文。 */
   const [rawLocalFolders, setRawLocalFolders] = useState<RawModFolder[]>([])
   /** 启动器界面语言：本地模组存在多个语言 Keyed/译文时，按它挑选。 */
   const [uiLanguage, setUiLanguage] = useState('简体中文')
+  /** 开发者分组：按模组管理工作台。当前选中的模组、正在查看的模块、简介草稿、git HEAD 与本地安装版本（模拟数据）。 */
+  const [aboutDrafts, setAboutDrafts] = useState<Record<string, AboutDraft>>(() =>
+    Object.fromEntries(MODS.map((m) => [m.id, { name: m.name, description: m.description }])),
+  )
+  const [devModId, setDevModId] = useState('betterloading')
+  const [devModule, setDevModule] = useState<DevModuleKey>('versions')
+  const [gitHeads, setGitHeads] = useState<Record<string, string>>(() => initialGitHeads())
+  const [currentVersionIds, setCurrentVersionIds] = useState<Record<string, string>>(() =>
+    initialVersionIds(),
+  )
 
   const install = installs.find((i) => i.id === currentInstallId) ?? installs[0]
   const currentConfig = config
   const activeCombo = combos.find((c) => c.id === activeComboId) ?? null
   const modById: Record<string, ModInfo> = Object.fromEntries(mods.map((m) => [m.id, m]))
+  const dirtyAboutIds = new Set(
+    mods
+      .filter((m) => {
+        const d = aboutDrafts[m.id]
+        return d ? d.name !== m.name || d.description !== m.description : false
+      })
+      .map((m) => m.id),
+  )
 
   // ---- 入场 / 离场动效的在场状态：离场会保留元素到与入场相同的时长后，再真正卸载 ----
   const [shownPage, setShownPage] = useState<Page>(page)
@@ -124,12 +182,19 @@ export default function App() {
   }
 
   function toggleMod(modId: string) {
+    const wasEnabled = config.enabled.includes(modId)
     updateCurrentConfig((c) => {
       const enabled = c.enabled.includes(modId)
         ? c.enabled.filter((id) => id !== modId)
         : [...c.enabled, modId]
       return { ...c, enabled }
     })
+    // 双击或点按钮移到另一列时，放到该列底部。
+    if (wasEnabled) {
+      setDisabledOrder((prev) => [...prev.filter((id) => id !== modId), modId])
+    } else {
+      setDisabledOrder((prev) => prev.filter((id) => id !== modId))
+    }
   }
 
   function moveMod(index: number, delta: -1 | 1) {
@@ -140,6 +205,49 @@ export default function App() {
       ;[enabled[index], enabled[target]] = [enabled[target], enabled[index]]
       return { ...c, enabled }
     })
+  }
+
+  /** 未启用列内键盘/按钮上移下移（仅影响显示顺序，不改变游戏配置）。 */
+  function moveDisabledMod(index: number, delta: -1 | 1) {
+    const list = visibleDisabledIds(disabledOrder, config.enabled, mods)
+    const target = index + delta
+    if (target < 0 || target >= list.length) return
+    const next = [...list]
+    ;[next[index], next[target]] = [next[target], next[index]]
+    setDisabledOrder(next)
+  }
+
+  /**
+   * 拖拽落点：把 mod 移到目标列中 beforeId 之前（beforeId 为 null 表示列底部）。
+   * 同列内为重新排序；跨列时同时完成启用 / 停用。
+   */
+  function moveModTo(modId: string, target: 'enabled' | 'disabled', beforeId: string | null) {
+    // 插到自己之前等于原地不动，直接忽略，避免过滤后 indexOf 落空被追加到列底。
+    if (beforeId === modId) return
+    const wasEnabled = config.enabled.includes(modId)
+    if (target === 'enabled') {
+      const base = config.enabled.filter((id) => id !== modId)
+      const insertAt = beforeId ? base.indexOf(beforeId) : -1
+      if (insertAt >= 0) base.splice(insertAt, 0, modId)
+      else base.push(modId)
+      if (wasEnabled && base.every((id, i) => id === config.enabled[i])) return
+      updateCurrentConfig((c) => ({ ...c, enabled: base }))
+      if (!wasEnabled) setDisabledOrder((prev) => prev.filter((id) => id !== modId))
+      return
+    }
+
+    const currentDisabled = visibleDisabledIds(disabledOrder, config.enabled, mods)
+    const base = currentDisabled.filter((id) => id !== modId)
+    const insertAt = beforeId ? base.indexOf(beforeId) : -1
+    if (insertAt >= 0) base.splice(insertAt, 0, modId)
+    else base.push(modId)
+    const unchanged =
+      !wasEnabled && base.length === currentDisabled.length && base.every((id, i) => id === currentDisabled[i])
+    if (unchanged) return
+    setDisabledOrder(base)
+    if (wasEnabled) {
+      updateCurrentConfig((c) => ({ ...c, enabled: c.enabled.filter((id) => id !== modId) }))
+    }
   }
 
   function updateSetting(key: string, value: string) {
@@ -212,8 +320,33 @@ export default function App() {
     })
   }
 
-  // ---- 保存组合 ----
-  function handleSaveCombo(name: string) {
+  // ---- 保存组合（新建或覆盖已有组合） ----
+  function handleSaveCombo(name: string, overwriteId?: string) {
+    const overwriteTarget = overwriteId ? combos.find((c) => c.id === overwriteId) : null
+    const returnTo = modal?.type === 'save' ? modal.returnTo : undefined
+    if (overwriteTarget) {
+      // 覆盖已有组合：沿用原 id、名称与备注，只替换配置与更新时间。
+      setCombos((prev) =>
+        prev.map((c) =>
+          c.id === overwriteTarget.id
+            ? { ...c, config: cloneConfig(currentConfig), updatedAt: nowLabel() }
+            : c,
+        ),
+      )
+      setActiveComboId(overwriteTarget.id)
+      setDirty(false)
+      setModal(null)
+      if (!returnTo) {
+        setFeedback({ message: `已覆盖组合「${overwriteTarget.name}」`, canUndo: false })
+        return
+      }
+      if (returnTo.via === 'gui') {
+        setModal({ type: 'preview', combo: returnTo.combo })
+      } else {
+        applySwitch(returnTo.combo)
+      }
+      return
+    }
     const newCombo: Combo = {
       id: `combo-${Date.now()}`,
       name,
@@ -221,7 +354,6 @@ export default function App() {
       updatedAt: nowLabel(),
       config: cloneConfig(currentConfig),
     }
-    const returnTo = modal?.type === 'save' ? modal.returnTo : undefined
     setCombos((prev) => [...prev, newCombo])
     setActiveComboId(newCombo.id)
     setDirty(false)
@@ -240,6 +372,7 @@ export default function App() {
   // ---- 应用切换 / 撤销 ----
   function applySwitch(combo: Combo) {
     setUndo({
+      kind: 'combo',
       config: cloneConfig(currentConfig),
       activeComboId,
       dirty,
@@ -254,11 +387,76 @@ export default function App() {
 
   function handleUndo() {
     if (!undo) return
-    setConfig(cloneConfig(undo.config))
-    setActiveComboId(undo.activeComboId)
-    setDirty(undo.dirty)
+    const u = undo
+    if (u.kind === 'combo') {
+      setConfig(cloneConfig(u.config))
+      setActiveComboId(u.activeComboId)
+      setDirty(u.dirty)
+      setUndo(null)
+      setFeedback({ message: '已撤销，恢复切换前的配置', canUndo: false })
+      return
+    }
+    if (u.kind === 'git') {
+      setGitHeads((prev) => ({ ...prev, [u.modId]: u.headId }))
+      setUndo(null)
+      setFeedback({ message: '已撤销，git HEAD 已恢复为切换前的提交', canUndo: false })
+      return
+    }
+    setCurrentVersionIds((prev) => ({ ...prev, [u.modId]: u.versionId }))
+    setMods((prev) =>
+      prev.map((m) => (m.id === u.modId ? { ...m, version: u.prevModVersion } : m)),
+    )
     setUndo(null)
-    setFeedback({ message: '已撤销，恢复切换前的配置', canUndo: false })
+    setFeedback({ message: '已撤销，已恢复回滚前的本地版本', canUndo: false })
+  }
+
+  // ---- 开发者分组：简介草稿、git 切换、版本回滚（全部为模拟数据） ----
+  function handleAboutDraftChange(modId: string, draft: AboutDraft) {
+    setAboutDrafts((prev) => ({ ...prev, [modId]: draft }))
+  }
+
+  function handleAboutSave(modId: string, draft: AboutDraft) {
+    setAboutDrafts((prev) => ({ ...prev, [modId]: draft }))
+    setMods((prev) =>
+      prev.map((m) =>
+        m.id === modId ? { ...m, name: draft.name, description: draft.description } : m,
+      ),
+    )
+    setUndo(null)
+    setFeedback({ message: `已保存「${draft.name}」的简介（模拟）`, canUndo: false })
+  }
+
+  function handleGitSwitch(modId: string, commitId: string) {
+    const prevHead = gitHeads[modId]
+    if (!prevHead || prevHead === commitId) return
+    const commits = GIT_COMMITS[modId] ?? []
+    const target = commits.find((c) => c.id === commitId)
+    const modName = mods.find((m) => m.id === modId)?.name ?? modId
+    setGitHeads((prev) => ({ ...prev, [modId]: commitId }))
+    setUndo({ kind: 'git', modId, headId: prevHead })
+    setFeedback({
+      message: `已将「${modName}」的 git HEAD 切换到 ${target?.hash ?? commitId}（模拟）`,
+      canUndo: true,
+    })
+  }
+
+  function handleRollback(modId: string, versionId: string) {
+    const prevId = currentVersionIds[modId]
+    if (!prevId || prevId === versionId) return
+    const records = MOD_VERSION_HISTORY[modId] ?? []
+    const target = records.find((r) => r.id === versionId)
+    if (!target) return
+    const modName = mods.find((m) => m.id === modId)?.name ?? modId
+    const prevModVersion = mods.find((m) => m.id === modId)?.version ?? target.version
+    setCurrentVersionIds((prev) => ({ ...prev, [modId]: versionId }))
+    setMods((prev) =>
+      prev.map((m) => (m.id === modId ? { ...m, version: target.version } : m)),
+    )
+    setUndo({ kind: 'rollback', modId, versionId: prevId, prevModVersion })
+    setFeedback({
+      message: `已将「${modName}」回滚到 v${target.version}（模拟）`,
+      canUndo: true,
+    })
   }
 
   function startSwitchFromGui(combo: Combo) {
@@ -334,6 +532,29 @@ export default function App() {
     }, 700)
   }
 
+  /**
+   * 刷新模组列表：重新读取官方（内置）模组与玩家自行导入的本地模组，
+   * 只更新模组列表，不改动当前启用项、顺序、设置与未保存状态。
+   */
+  function handleRefreshMods() {
+    if (refreshingMods) return
+    setRefreshingMods(true)
+    window.setTimeout(() => {
+      const map = new Map(MODS.map((m) => [m.id, m]))
+      if (rawLocalFolders.length > 0) {
+        const parsed = parseModFolders(rawLocalFolders, { language: uiLanguage })
+        for (const r of parsed) map.set(r.mod.id, r.mod)
+      }
+      const nextMods = [...map.values()]
+      setMods(nextMods)
+      setRefreshingMods(false)
+      setFeedback({
+        message: `已刷新模组列表：共 ${nextMods.length} 个模组，当前启用 ${config.enabled.length} 个`,
+        canUndo: false,
+      })
+    }, 600)
+  }
+
   function handleLaunch() {
     const comboLabel = activeCombo ? `组合「${activeCombo.name}」` : '当前自定义配置'
     setFeedback({
@@ -382,10 +603,11 @@ export default function App() {
     {
       label: '开发者',
       items: [
-        { id: 'versions', label: '版本管理', hint: '占位' },
-        { id: 'git', label: 'git 版本', hint: '占位' },
-        { id: 'about', label: '简介编辑', hint: '占位' },
-        { id: 'publish', label: '发布与上传', hint: '占位' },
+        {
+          id: 'dev',
+          label: '模组开发',
+          hint: dirtyAboutIds.size > 0 ? `${dirtyAboutIds.size} 未保存` : undefined,
+        },
       ],
     },
   ]
@@ -491,7 +713,7 @@ export default function App() {
         </div>
       </aside>
 
-      <div className="main">
+      <div className={`main${shownPage === 'mods' ? ' main-mods' : ''}`}>
         <header className="topbar">
           <div className="topbar-title">
             <h1 key={shownPage} className={pageClosing ? 'is-leaving' : undefined}>
@@ -531,7 +753,12 @@ export default function App() {
           </div>
         )}
 
-        <main className={`content${pageClosing ? ' is-leaving' : ''}`} key={shownPage}>
+        <main
+          className={`content${shownPage === 'mods' ? ' content-mods' : ''}${
+            shownPage === 'dev' ? ' content-dev' : ''
+          }${pageClosing ? ' is-leaving' : ''}`}
+          key={shownPage}
+        >
           {shownPage === 'launch' && (
             <LaunchPage
               install={install}
@@ -567,11 +794,20 @@ export default function App() {
               config={currentConfig}
               dirty={dirty}
               mods={mods}
+              combos={combos}
+              activeComboId={activeComboId}
+              disabledOrder={disabledOrder}
+              refreshing={refreshingMods}
               onToggle={toggleMod}
               onMove={moveMod}
+              onMoveDisabled={moveDisabledMod}
+              onMoveTo={moveModTo}
               onSetting={updateSetting}
               onSaveClick={() => setModal({ type: 'save' })}
               onOpenImport={() => setModal({ type: 'import' })}
+              onRefreshMods={handleRefreshMods}
+              onStartSwitch={startSwitchFromGui}
+              onGoCombos={() => setPage('combos')}
             />
           )}
           {shownPage === 'settings' && (
@@ -585,10 +821,24 @@ export default function App() {
               }}
             />
           )}
-          {shownPage !== 'launch' &&
-            shownPage !== 'combos' &&
-            shownPage !== 'mods' &&
-            shownPage !== 'settings' && <PlaceholderPage page={shownPage} />}
+          {shownPage === 'dev' && (
+            <DeveloperWorkspace
+              mods={mods}
+              config={currentConfig}
+              drafts={aboutDrafts}
+              currentVersionIds={currentVersionIds}
+              gitHeads={gitHeads}
+              selectedModId={devModId}
+              onSelectMod={setDevModId}
+              module={devModule}
+              onSelectModule={setDevModule}
+              onDraftChange={handleAboutDraftChange}
+              onSaveAbout={handleAboutSave}
+              onGitSwitch={handleGitSwitch}
+              onRollback={handleRollback}
+              onGoMods={() => setPage('mods')}
+            />
+          )}
         </main>
       </div>
 
@@ -775,173 +1025,711 @@ function CombosPage({
   )
 }
 
+type ModColumn = 'enabled' | 'disabled'
+
 function ModsPage({
   config,
   dirty,
   mods,
+  combos,
+  activeComboId,
+  disabledOrder,
+  refreshing,
   onToggle,
   onMove,
+  onMoveDisabled,
+  onMoveTo,
   onSetting,
   onSaveClick,
   onOpenImport,
+  onRefreshMods,
+  onStartSwitch,
+  onGoCombos,
 }: {
   config: ConfigState
   dirty: boolean
   mods: ModInfo[]
+  combos: Combo[]
+  activeComboId: string | null
+  disabledOrder: string[]
+  refreshing: boolean
   onToggle: (id: string) => void
   onMove: (index: number, delta: -1 | 1) => void
+  onMoveDisabled: (index: number, delta: -1 | 1) => void
+  onMoveTo: (id: string, target: ModColumn, beforeId: string | null) => void
   onSetting: (key: string, value: string) => void
   onSaveClick: () => void
   onOpenImport: () => void
+  onRefreshMods: () => void
+  onStartSwitch: (combo: Combo) => void
+  onGoCombos: () => void
 }) {
-  const enabledSet = new Set(config.enabled)
-  const disabledMods = mods.filter((m) => !enabledSet.has(m.id))
   const byId = Object.fromEntries(mods.map((m) => [m.id, m]))
+  const enabledIds = config.enabled.filter((id) => byId[id])
+  const disabledIds = visibleDisabledIds(disabledOrder, config.enabled, mods)
+  const [drag, setDrag] = useState<{ id: string; from: ModColumn } | null>(null)
+  const [drop, setDrop] = useState<{ col: ModColumn; beforeId: string | null } | null>(null)
+  const [comboMenuOpen, setComboMenuOpen] = useState(false)
+  const comboMenuPresence = usePresence(comboMenuOpen, MOTION.dur3)
+  const comboMenuRef = useRef<HTMLDivElement>(null)
+  /** 文本被省略号截断时，鼠标悬浮在对应部分上显示完整内容的浮层。 */
+  const [hoverTip, setHoverTip] = useState<{
+    text: string
+    left: number
+    maxWidth: number
+    top?: number
+    bottom?: number
+  } | null>(null)
+  const hoverTipPresence = usePresenceValue(hoverTip, MOTION.dur2)
+  const hoverTipHideTimer = useRef<number | null>(null)
+
+  function cancelHoverTipHide() {
+    if (hoverTipHideTimer.current !== null) {
+      window.clearTimeout(hoverTipHideTimer.current)
+      hoverTipHideTimer.current = null
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (hoverTipHideTimer.current !== null) {
+        window.clearTimeout(hoverTipHideTimer.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!hoverTip) return
+    const clear = (e: Event) => {
+      // 浮层自身滚动（超长简介）不应关闭浮层；只有页面/列表滚动时才收起。
+      if (e.type === 'scroll' && e.target instanceof Element && e.target.closest('.hover-tip')) {
+        return
+      }
+      cancelHoverTipHide()
+      setHoverTip(null)
+    }
+    window.addEventListener('scroll', clear, true)
+    window.addEventListener('resize', clear)
+    return () => {
+      window.removeEventListener('scroll', clear, true)
+      window.removeEventListener('resize', clear)
+    }
+  }, [hoverTip])
+
+  function showHoverTip(e: ReactMouseEvent<HTMLElement>, text: string, force = false) {
+    cancelHoverTipHide()
+    const el = e.currentTarget
+    // 默认只在内容真的被截断（横向省略号或纵向钳制）时才弹出完整内容；
+    // force 用于本就不在卡片内常驻展示的设置项详情，悬停时总是弹出。
+    const truncated = el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1
+    if ((!truncated && !force) || !text) {
+      setHoverTip(null)
+      return
+    }
+    const rect = el.getBoundingClientRect()
+    const maxWidth = Math.min(360, window.innerWidth - 24)
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - maxWidth - 12))
+    // 元素在视口下半部时向上弹出，避免浮层超出底部；否则向下弹出。
+    if (rect.top > window.innerHeight * 0.55) {
+      setHoverTip({ text, left, maxWidth, bottom: window.innerHeight - rect.top + 6 })
+    } else {
+      setHoverTip({ text, left, maxWidth, top: rect.bottom + 6 })
+    }
+  }
+
+  /** 离开被截断的文本后稍作延迟再收起，留出让鼠标移入浮层滚动查看长文的时间。 */
+  function scheduleHideHoverTip() {
+    cancelHoverTipHide()
+    hoverTipHideTimer.current = window.setTimeout(() => {
+      hoverTipHideTimer.current = null
+      setHoverTip(null)
+    }, 180)
+  }
+
+  function hideHoverTip() {
+    cancelHoverTipHide()
+    setHoverTip(null)
+  }
+
+  useEffect(() => {
+    if (!comboMenuOpen) return
+    const handlePointerDown = (e: PointerEvent) => {
+      if (comboMenuRef.current && !comboMenuRef.current.contains(e.target as Node)) {
+        setComboMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setComboMenuOpen(false)
+    }
+    window.addEventListener('pointerdown', handlePointerDown)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [comboMenuOpen])
+
+  /** 拖拽到独立滚动列的上下边缘时，自动滚动该列以露出更多落点。 */
+  function autoScrollColumn(e: ReactDragEvent<HTMLElement>) {
+    const scroller = (e.target as HTMLElement).closest('.mods-column-body') as HTMLElement | null
+    if (!scroller) return
+    const rect = scroller.getBoundingClientRect()
+    const edge = 44
+    if (e.clientY < rect.top + edge) scroller.scrollTop -= 16
+    else if (e.clientY > rect.bottom - edge) scroller.scrollTop += 16
+  }
+
+  function isInteractiveTarget(target: EventTarget | null): boolean {
+    return (
+      target instanceof Element &&
+      !!target.closest('button, input, select, textarea, summary, a, label, .mod-settings')
+    )
+  }
+
+  function handleDragStart(e: ReactDragEvent<HTMLLIElement>, id: string, from: ModColumn) {
+    // 整张模组卡片可拖动；按钮、滑块、设置折叠区等交互控件仍保留原有操作。
+    if (isInteractiveTarget(e.target)) {
+      e.preventDefault()
+      return
+    }
+    setDrag({ id, from })
+    setDrop(null)
+    setHoverTip(null)
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', id)
+    const row = e.currentTarget
+    const rect = row.getBoundingClientRect()
+    e.dataTransfer.setDragImage(row, 20, Math.min(24, rect.height / 2))
+  }
+
+  function handleDragEnd() {
+    setDrag(null)
+    setDrop(null)
+  }
+
+  function handleRowDragOver(e: ReactDragEvent<HTMLLIElement>, col: ModColumn, index: number) {
+    if (!drag) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer.dropEffect = 'move'
+    autoScrollColumn(e)
+    const rect = e.currentTarget.getBoundingClientRect()
+    const list = col === 'enabled' ? enabledIds : disabledIds
+    const beforeId =
+      e.clientY < rect.top + rect.height / 2 ? (list[index] ?? null) : (list[index + 1] ?? null)
+    setDrop((prev) =>
+      prev && prev.col === col && prev.beforeId === beforeId ? prev : { col, beforeId },
+    )
+  }
+
+  function handleAppendDragOver(e: ReactDragEvent<HTMLElement>, col: ModColumn) {
+    if (!drag) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer.dropEffect = 'move'
+    autoScrollColumn(e)
+    setDrop((prev) =>
+      prev && prev.col === col && prev.beforeId === null ? prev : { col, beforeId: null },
+    )
+  }
+
+  /** 计算把 dragId 插到 beforeId 之前后的顺序；beforeId === dragId 表示原地不动。 */
+  function resolveDropOrder(list: string[], dragId: string, beforeId: string | null): string[] {
+    if (beforeId === dragId) return list
+    const base = list.filter((id) => id !== dragId)
+    const insertAt = beforeId ? base.indexOf(beforeId) : -1
+    if (insertAt >= 0) base.splice(insertAt, 0, dragId)
+    else base.push(dragId)
+    return base
+  }
+
+  /** 同列放下且最终顺序与当前完全一致时，视为放回原位（无操作）。 */
+  function isDropNoop(col: ModColumn, beforeId: string | null): boolean {
+    if (!drag || drag.from !== col) return false
+    const list = col === 'enabled' ? enabledIds : disabledIds
+    const next = resolveDropOrder(list, drag.id, beforeId)
+    return next.length === list.length && next.every((id, i) => id === list[i])
+  }
+
+  function commitDrop(col: ModColumn) {
+    if (!drag) return
+    const beforeId = drop && drop.col === col ? drop.beforeId : null
+    // 放回原位：不改配置、不标记未保存，也不清空撤销记录。
+    if (!isDropNoop(col, beforeId)) {
+      onMoveTo(drag.id, col, beforeId)
+    }
+    setDrag(null)
+    setDrop(null)
+  }
+
+  function handleDrop(e: ReactDragEvent<HTMLElement>, col: ModColumn) {
+    if (!drag) return
+    e.preventDefault()
+    e.stopPropagation()
+    commitDrop(col)
+  }
+
+  function handleDoubleClick(e: ReactMouseEvent<HTMLLIElement>, id: string) {
+    const target = e.target as HTMLElement
+    // 双击行内按钮、输入框或设置折叠区时不触发快速移动。
+    if (
+      target.closest('button, input, select, textarea, summary, a, label, .mod-settings')
+    ) {
+      return
+    }
+    onToggle(id)
+  }
+
+  function renderRow(id: string, col: ModColumn, index: number) {
+    const mod = byId[id]
+    if (!mod) return null
+    const isEnabled = col === 'enabled'
+    const list = isEnabled ? enabledIds : disabledIds
+    const isDragging = drag?.id === id
+    const dropBefore =
+      drag &&
+      drop &&
+      drop.col === col &&
+      drop.beforeId === id &&
+      !isDropNoop(drop.col, drop.beforeId)
+    // 说明文本包含简介与无设置项时的说明，统一按同一段计算 2 行上限（回车也计入行数）。
+    const descriptionText =
+      mod.settings.length === 0
+        ? [mod.description.trim(), mod.settingsNote ?? '该模组没有可调整的模组设置项。']
+            .filter(Boolean)
+            .join('\n')
+        : mod.description
+    return (
+      <li
+        key={id}
+        className={`mod-row ${isEnabled ? '' : 'mod-row-off'} ${isDragging ? 'is-dragging' : ''} ${
+          dropBefore ? 'drop-before' : ''
+        }`}
+        draggable
+        aria-posinset={index + 1}
+        aria-setsize={list.length}
+        onDragStart={(e) => handleDragStart(e, id, col)}
+        onDragEnd={handleDragEnd}
+        onDoubleClick={(e) => handleDoubleClick(e, id)}
+        onDragOver={(e) => handleRowDragOver(e, col, index)}
+        onDrop={(e) => handleDrop(e, col)}
+      >
+        {/* 仅「已启用」列显示行内前导序号（加载顺序）；「未启用」列顺序不参与加载，隐藏数字以免误导。 */}
+        {isEnabled && (
+          <div className="mod-order" aria-hidden="true">
+            {index + 1}
+          </div>
+        )}
+        <div className="mod-body">
+          <div className="mod-main">
+            {/* 图标与名称、版本号+作者作为一个头部子分组；图标相对两行文字垂直居中。 */}
+            <div className="mod-head">
+              <ModIcon modId={id} name={mod.name} size={36} />
+              <div className="mod-head-text">
+                <div className="mod-title-row">
+                  <strong
+                    className="mod-name"
+                    onMouseEnter={(e) => showHoverTip(e, mod.name)}
+                    onMouseLeave={scheduleHideHoverTip}
+                  >
+                    {mod.name}
+                  </strong>
+                  {mod.importedFrom && <span className="pill pill-plain">本地读取</span>}
+                  {mod.isTranslation && <span className="pill pill-trans">翻译模组</span>}
+                  {(mod.translations?.length ?? 0) > 0 && (
+                    <span className="pill pill-trans">已应用译文</span>
+                  )}
+                </div>
+                <p
+                  className="muted small mod-meta"
+                  onMouseEnter={(e) => showHoverTip(e, `v${mod.version} · ${mod.author}`)}
+                  onMouseLeave={scheduleHideHoverTip}
+                >
+                  v{mod.version} · {mod.author}
+                </p>
+              </div>
+            </div>
+            <p
+              className="muted small mod-desc"
+              onMouseEnter={(e) => showHoverTip(e, descriptionText)}
+              onMouseLeave={scheduleHideHoverTip}
+            >
+              {descriptionText}
+            </p>
+            {mod.settings.length === 0 && (mod.translationTargets?.length ?? 0) > 0 && (
+              <p className="mod-translation-target small">
+                <strong>提供译文：</strong>
+                {mod.translationTargets
+                  ?.map(
+                    (t) =>
+                      `「${t.modName}」${
+                        t.translatedSettings !== undefined
+                          ? `（翻译 ${t.translatedSettings} 项设置）`
+                          : ''
+                      }`,
+                  )
+                  .join('、')}
+              </p>
+            )}
+          </div>
+          <ModCardControls
+            mod={mod}
+            config={config}
+            mods={mods}
+            onSetting={onSetting}
+            showHoverTip={showHoverTip}
+            scheduleHideHoverTip={scheduleHideHoverTip}
+            hideHoverTip={hideHoverTip}
+            isEnabled={isEnabled}
+            canMoveUp={index > 0}
+            canMoveDown={index < list.length - 1}
+            onMoveUp={() => (isEnabled ? onMove(index, -1) : onMoveDisabled(index, -1))}
+            onMoveDown={() => (isEnabled ? onMove(index, 1) : onMoveDisabled(index, 1))}
+            onToggle={() => onToggle(id)}
+          />
+        </div>
+      </li>
+    )
+  }
+
+  const columnClass = (col: ModColumn) =>
+    `panel mods-column${
+      drag && drop?.col === col && !isDropNoop(drop.col, drop.beforeId) ? ' is-drop-target' : ''
+    }`
 
   return (
-    <div className="stack">
-      <section className="panel mods-toolbar">
-        <div>
-          <h2>模组库</h2>
-          <p className="muted small">
-            共 {mods.length} 个模组。可以读取本地 mod 文件夹，解析其中的 About.xml、Keyed 语言 XML 与
-            C# 设置代码。
-          </p>
-        </div>
-        <button type="button" className="btn btn-primary" onClick={onOpenImport}>
-          读取本地模组…
-        </button>
-      </section>
+    <div className="mods-page">
+      <div className="mods-columns">
+        <section className={columnClass('disabled')} aria-label="未启用的模组">
+          <div className="mods-column-head">
+            <div className="section-head section-head-tight mods-column-titlebar">
+              <h2>未启用</h2>
+              <span className="muted small mods-column-count">{disabledIds.length} 个模组</span>
+            </div>
+            <p className="muted small mods-column-hint">
+              双击移到「已启用」列底部；拖动卡片调整位置，或直接拖到另一列。
+            </p>
+          </div>
+          <div
+            className="mods-column-body"
+            onDragOver={(e) => handleAppendDragOver(e, 'disabled')}
+            onDrop={(e) => handleDrop(e, 'disabled')}
+          >
+            {disabledIds.length === 0 && !drag && (
+              <p className="muted mods-column-empty">已安装的模组都已启用。</p>
+            )}
+            <ul className="mod-list">
+              {disabledIds.map((id, index) => renderRow(id, 'disabled', index))}
+              {drag && (
+                <li
+                  className={`mod-drop-tail${
+                    drop?.col === 'disabled' &&
+                    drop.beforeId === null &&
+                    !isDropNoop('disabled', null)
+                      ? ' is-over'
+                      : ''
+                  }`}
+                  onDragOver={(e) => handleAppendDragOver(e, 'disabled')}
+                  onDrop={(e) => handleDrop(e, 'disabled')}
+                >
+                  拖到这里放到「未启用」列底部
+                </li>
+              )}
+            </ul>
+          </div>
+        </section>
 
-      {dirty && (
-        <div className="note note-warn" role="status">
-          <span>当前有未保存的改动。切换组合前，请先把当前配置保存为组合。</span>
-          <button type="button" className="btn btn-small btn-primary" onClick={onSaveClick}>
-            保存为组合
+        <section className={columnClass('enabled')} aria-label="已启用的模组（按加载顺序）">
+          <div className="mods-column-head">
+            <div className="section-head section-head-tight mods-column-titlebar">
+              <h2>已启用（按加载顺序）</h2>
+              <span className="muted small mods-column-count">{enabledIds.length} 个模组</span>
+            </div>
+            <p className="muted small mods-column-hint">
+              双击移到「未启用」列底部；拖动卡片调整加载顺序，或直接拖到另一列。
+            </p>
+          </div>
+          <div
+            className="mods-column-body"
+            onDragOver={(e) => handleAppendDragOver(e, 'enabled')}
+            onDrop={(e) => handleDrop(e, 'enabled')}
+          >
+            {enabledIds.length === 0 && !drag && (
+              <p className="muted mods-column-empty">还没有启用任何模组。可双击左侧的模组启用。</p>
+            )}
+            <ul className="mod-list">
+              {enabledIds.map((id, index) => renderRow(id, 'enabled', index))}
+              {drag && (
+                <li
+                  className={`mod-drop-tail${
+                    drop?.col === 'enabled' &&
+                    drop.beforeId === null &&
+                    !isDropNoop('enabled', null)
+                      ? ' is-over'
+                      : ''
+                  }`}
+                  onDragOver={(e) => handleAppendDragOver(e, 'enabled')}
+                  onDrop={(e) => handleDrop(e, 'enabled')}
+                >
+                  拖到这里放到「已启用」列底部
+                </li>
+              )}
+            </ul>
+          </div>
+        </section>
+      </div>
+
+      <div className="mods-dock" role="toolbar" aria-label="模组与组合快捷操作">
+        <div className="mods-dock-meta">
+          <span className="muted small">
+            共 {mods.length} 个模组 · 已启用 {enabledIds.length} 个
+          </span>
+          {dirty && (
+            <span className="mods-dock-dirty" role="status">
+              ● 有未保存的改动
+            </span>
+          )}
+        </div>
+        <div className="mods-dock-actions">
+          <button type="button" className="btn btn-primary" onClick={onSaveClick}>
+            保存组合
+          </button>
+          <div className="mods-dock-menu-wrap" ref={comboMenuRef}>
+            <button
+              type="button"
+              className="btn"
+              aria-haspopup="menu"
+              aria-expanded={comboMenuOpen}
+              onClick={() => setComboMenuOpen((v) => !v)}
+            >
+              载入组合 {comboMenuOpen ? '▴' : '▾'}
+            </button>
+            {comboMenuPresence.mounted && (
+              <div
+                className={`quick-menu mods-dock-menu${
+                  comboMenuPresence.closing ? ' is-closing' : ''
+                }`}
+                role="menu"
+                aria-label="载入组合"
+              >
+                {combos.map((c) => {
+                  const isActive = c.id === activeComboId
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      role="menuitem"
+                      className={`quick-menu-item ${isActive ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setComboMenuOpen(false)
+                        if (isActive && !dirty) return
+                        onStartSwitch(c)
+                      }}
+                    >
+                      <span className="quick-menu-name">
+                        {c.name}
+                        {isActive && <span className="quick-menu-tag">当前</span>}
+                      </span>
+                      <span className="quick-menu-sub">{c.config.enabled.length} 个 mod</span>
+                    </button>
+                  )
+                })}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="quick-menu-item mods-dock-menu-manage"
+                  onClick={() => {
+                    setComboMenuOpen(false)
+                    onGoCombos()
+                  }}
+                >
+                  <span className="quick-menu-name">管理全部组合 →</span>
+                </button>
+              </div>
+            )}
+          </div>
+          <button type="button" className="btn" onClick={onOpenImport}>
+            导入模组…
+          </button>
+          <button type="button" className="btn" disabled={refreshing} onClick={onRefreshMods}>
+            {refreshing ? '刷新中…' : '刷新列表'}
           </button>
         </div>
-      )}
+      </div>
 
-      <section className="panel">
-        <div className="section-head section-head-tight">
-          <h2>已启用（按加载顺序）</h2>
-          <span className="muted small">{config.enabled.length} 个 · 从上到下依次加载</span>
-        </div>
-        {config.enabled.length === 0 ? (
-          <p className="muted">还没有启用任何模组。</p>
-        ) : (
-          <ul className="mod-list">
-            {config.enabled.map((id, index) => {
-              const mod = byId[id]
-              if (!mod) return null
-              return (
-                <li key={id} className="mod-row">
-                  <div className="mod-order" aria-label={`加载顺序第 ${index + 1}`}>
-                    {index + 1}
-                  </div>
-                  <ModIcon modId={id} name={mod.name} size={36} />
-                  <div className="mod-main">
-                    <div className="mod-title-row">
-                      <strong>{mod.name}</strong>
-                      <span className="muted small">v{mod.version}</span>
-                      {mod.importedFrom && <span className="pill pill-plain">本地读取</span>}
-                      {mod.isTranslation && <span className="pill pill-trans">翻译模组</span>}
-                      {(mod.translations?.length ?? 0) > 0 && (
-                        <span className="pill pill-trans">已应用译文</span>
-                      )}
-                    </div>
-                    <p className="muted small mod-desc">
-                      {mod.author} · {mod.description}
-                    </p>
-                    <ModSettingsSection
-                      mod={mod}
-                      config={config}
-                      mods={mods}
-                      onSetting={onSetting}
-                    />
-                  </div>
-                  <div className="mod-actions">
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      disabled={index === 0}
-                      aria-label={`上移 ${mod.name}`}
-                      onClick={() => onMove(index, -1)}
-                    >
-                      ↑ 上移
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      disabled={index === config.enabled.length - 1}
-                      aria-label={`下移 ${mod.name}`}
-                      onClick={() => onMove(index, 1)}
-                    >
-                      ↓ 下移
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-small btn-quiet"
-                      onClick={() => onToggle(id)}
-                    >
-                      停用
-                    </button>
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
+      {hoverTipPresence.mounted &&
+        hoverTipPresence.value &&
+        createPortal(
+          <div
+            className={`hover-tip${hoverTipPresence.closing ? ' is-closing' : ''}`}
+            role="tooltip"
+            onMouseEnter={cancelHoverTipHide}
+            onMouseLeave={hideHoverTip}
+            style={{
+              left: hoverTipPresence.value.left,
+              top: hoverTipPresence.value.top,
+              bottom: hoverTipPresence.value.bottom,
+              maxWidth: hoverTipPresence.value.maxWidth,
+            }}
+          >
+            {hoverTipPresence.value.text}
+          </div>,
+          document.body,
         )}
-      </section>
+    </div>
+  )
+}
 
-      <section className="panel">
-        <div className="section-head section-head-tight">
-          <h2>未启用</h2>
-          <span className="muted small">{disabledMods.length} 个</span>
-        </div>
-        {disabledMods.length === 0 ? (
-          <p className="muted">已安装的模组都已启用。</p>
-        ) : (
-          <ul className="mod-list">
-            {disabledMods.map((mod) => (
-              <li key={mod.id} className="mod-row mod-row-off">
-                <span className="mod-order-spacer" aria-hidden="true" />
-                <ModIcon modId={mod.id} name={mod.name} size={36} />
-                <div className="mod-main">
-                  <div className="mod-title-row">
-                    <strong>{mod.name}</strong>
-                    <span className="muted small">v{mod.version}</span>
-                    {mod.importedFrom && <span className="pill pill-plain">本地读取</span>}
-                    {mod.isTranslation && <span className="pill pill-trans">翻译模组</span>}
-                    {(mod.translations?.length ?? 0) > 0 && (
-                      <span className="pill pill-trans">已应用译文</span>
-                    )}
-                  </div>
-                  <p className="muted small mod-desc">
-                    {mod.author} · {mod.description}
-                  </p>
-                  <ModSettingsSection
-                    mod={mod}
-                    config={config}
-                    mods={mods}
-                    onSetting={onSetting}
-                    disabledMod
-                  />
-                </div>
-                <div className="mod-actions">
-                  <button
-                    type="button"
-                    className="btn btn-small"
-                    onClick={() => onToggle(mod.id)}
-                  >
-                    启用
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+function ModCardControls({
+  mod,
+  config,
+  mods,
+  onSetting,
+  showHoverTip,
+  scheduleHideHoverTip,
+  hideHoverTip,
+  isEnabled,
+  canMoveUp,
+  canMoveDown,
+  onMoveUp,
+  onMoveDown,
+  onToggle,
+}: {
+  mod: ModInfo
+  config: ConfigState
+  mods: ModInfo[]
+  onSetting: (key: string, value: string) => void
+  showHoverTip: (e: ReactMouseEvent<HTMLElement>, text: string, force?: boolean) => void
+  scheduleHideHoverTip: () => void
+  hideHoverTip: () => void
+  isEnabled: boolean
+  canMoveUp: boolean
+  canMoveDown: boolean
+  onMoveUp: () => void
+  onMoveDown: () => void
+  onToggle: () => void
+}) {
+  const [phase, setPhase] = useState<DetailsPhase>('closed')
+  const controlsRef = useRef<HTMLDivElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
+  // 展开/收起时按钮的纵向移动由卡片底部高度动画带动（按钮绝对定位贴住控件行底边），
+  // 这里只补一段横向位移，使按钮从设置按钮右侧平滑滑到右对齐或反向滑回。
+  const openFromLeftRef = useRef<number | null>(null)
+  const closeDeltaXRef = useRef<number | null>(null)
+  const actionAnimRef = useRef<Animation | null>(null)
+
+  const measureButtonsLeft = (actions: HTMLElement) =>
+    actions.querySelector('button')?.getBoundingClientRect().left ?? null
+
+  function handlePhaseChange(next: DetailsPhase) {
+    if (next !== 'closed') {
+      // 收起途中再次展开时，先取消残留动画，按当前实际布局重新测量起点。
+      actionAnimRef.current?.cancel()
+      actionAnimRef.current = null
+    }
+    const controls = controlsRef.current
+    const actions = actionsRef.current
+    if (!controls || !actions) {
+      setPhase(next)
+      return
+    }
+    if (next === 'open') {
+      const left = measureButtonsLeft(actions)
+      openFromLeftRef.current = left
+    } else if (next === 'closing') {
+      const controlsRect = controls.getBoundingClientRect()
+      const controlsStyle = getComputedStyle(controls)
+      const actionsRect = actions.getBoundingClientRect()
+      const colGap = parseFloat(controlsStyle.columnGap) || 0
+      const settingsWidth =
+        parseFloat(controlsStyle.getPropertyValue('--mod-settings-w')) || 68
+      // 收起后按钮回到设置按钮右侧同一排；高度收缩由 padding-bottom 过渡带动。
+      const targetLeft = controlsRect.left + settingsWidth + colGap
+      closeDeltaXRef.current = targetLeft - actionsRect.left
+    }
+    setPhase(next)
+  }
+
+  useLayoutEffect(() => {
+    const actions = actionsRef.current
+    if (!actions) return
+    if (phase === 'closed') {
+      const anim = actionAnimRef.current
+      actionAnimRef.current = null
+      anim?.cancel()
+      openFromLeftRef.current = null
+      closeDeltaXRef.current = null
+      return
+    }
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    const duration = waitMs(MOTION.dur3)
+    const easing = 'cubic-bezier(0.25, 0.46, 0.45, 0.94)'
+    if (phase === 'open') {
+      const fromLeft = openFromLeftRef.current
+      openFromLeftRef.current = null
+      const nowLeft = measureButtonsLeft(actions)
+      if (fromLeft === null || nowLeft === null) return
+      const dx = fromLeft - nowLeft
+      if (Math.abs(dx) < 0.5) return
+      actionAnimRef.current = actions.animate(
+        [{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0px)' }],
+        { duration, easing },
+      )
+    } else if (phase === 'closing') {
+      const dx = closeDeltaXRef.current
+      closeDeltaXRef.current = null
+      if (dx === null || Math.abs(dx) < 0.5) return
+      actionAnimRef.current = actions.animate(
+        [{ transform: 'translateX(0px)' }, { transform: `translateX(${dx}px)` }],
+        { duration, easing, fill: 'forwards' },
+      )
+    }
+  }, [phase])
+
+  const stacked = phase !== 'closed' && mod.settings.length > 0
+  const controlsClass = `mod-controls${phase === 'open' && mod.settings.length > 0 ? ' is-settings-open' : ''}${
+    stacked ? ' is-settings-stacked' : ''
+  }`
+
+  return (
+    <div className={controlsClass} ref={controlsRef}>
+      <ModSettingsSection
+        mod={mod}
+        config={config}
+        mods={mods}
+        onSetting={onSetting}
+        showHoverTip={showHoverTip}
+        scheduleHideHoverTip={scheduleHideHoverTip}
+        hideHoverTip={hideHoverTip}
+        onPhaseChange={handlePhaseChange}
+      />
+      <div className="mod-actions" ref={actionsRef}>
+        <button
+          type="button"
+          className="btn btn-small"
+          disabled={!canMoveUp}
+          aria-label={`上移 ${mod.name}`}
+          onClick={onMoveUp}
+        >
+          ↑ 上移
+        </button>
+        <button
+          type="button"
+          className="btn btn-small"
+          disabled={!canMoveDown}
+          aria-label={`下移 ${mod.name}`}
+          onClick={onMoveDown}
+        >
+          ↓ 下移
+        </button>
+        <button
+          type="button"
+          className={`btn btn-small${isEnabled ? ' btn-quiet' : ''}`}
+          onClick={onToggle}
+        >
+          {isEnabled ? '停用' : '启用'}
+        </button>
+      </div>
     </div>
   )
 }
@@ -951,35 +1739,27 @@ function ModSettingsSection({
   config,
   mods,
   onSetting,
-  disabledMod = false,
+  showHoverTip,
+  scheduleHideHoverTip,
+  hideHoverTip,
+  onPhaseChange,
 }: {
   mod: ModInfo
   config: ConfigState
   mods: ModInfo[]
   onSetting: (key: string, value: string) => void
-  disabledMod?: boolean
+  showHoverTip: (e: ReactMouseEvent<HTMLElement>, text: string, force?: boolean) => void
+  scheduleHideHoverTip: () => void
+  hideHoverTip: () => void
+  onPhaseChange?: (phase: DetailsPhase) => void
 }) {
+  // 无设置项提示已并入上方的说明文本，统一受 2 行截断约束；翻译模组的译文目标在外部单独展示。
+  // 没有设置项时也保留同尺寸的设置按钮，显示「无设置项」，使各卡片中上移、下移、启停按钮落在同一位置。
   if (mod.settings.length === 0) {
-    const targets = mod.translationTargets ?? []
     return (
-      <div className="mod-settings-empty-wrap">
-        <p className="mod-settings-empty muted small">
-          {mod.settingsNote ?? '该模组没有可调整的模组设置项。'}
-        </p>
-        {targets.length > 0 && (
-          <p className="mod-translation-target small">
-            <strong>提供译文：</strong>
-            {targets
-              .map(
-                (t) =>
-                  `「${t.modName}」${
-                    t.translatedSettings !== undefined ? `（翻译 ${t.translatedSettings} 项设置）` : ''
-                  }`,
-              )
-              .join('、')}
-          </p>
-        )}
-      </div>
+      <button type="button" className="mod-settings-empty" disabled>
+        无设置项
+      </button>
     )
   }
 
@@ -992,11 +1772,18 @@ function ModSettingsSection({
   return (
     <AnimatedDetails
       className="mod-settings"
+      onPhaseChange={onPhaseChange}
       summary={
         <>
-          设置（{mod.settings.length} 项
-          {modifiedCount > 0 ? ` · 已修改 ${modifiedCount} 项` : ''}
-          {disabledMod ? ' · 启用后生效' : ''}）
+          设置
+          {modifiedCount > 0 && (
+            <span
+              className="mod-settings-dot"
+              role="img"
+              aria-label={`已修改 ${modifiedCount} 项`}
+              title={`已修改 ${modifiedCount} 项`}
+            />
+          )}
         </>
       }
     >
@@ -1020,6 +1807,9 @@ function ModSettingsSection({
               value={value}
               modified={modified}
               enabled={enabled}
+              showHoverTip={showHoverTip}
+              scheduleHideHoverTip={scheduleHideHoverTip}
+              hideHoverTip={hideHoverTip}
               onChange={onSetting}
             />
           )
@@ -1057,6 +1847,9 @@ function SettingControl({
   value,
   modified,
   enabled,
+  showHoverTip,
+  scheduleHideHoverTip,
+  hideHoverTip,
   onChange,
 }: {
   settingKey: string
@@ -1064,10 +1857,36 @@ function SettingControl({
   value: string
   modified: boolean
   enabled: boolean
+  showHoverTip: (e: ReactMouseEvent<HTMLElement>, text: string, force?: boolean) => void
+  scheduleHideHoverTip: () => void
+  hideHoverTip: () => void
   onChange: (key: string, value: string) => void
 }) {
   const kind = setting.kind ?? 'select'
   const modifiedTag = usePresence(modified, MOTION.dur4)
+  const detailId = useId()
+  // 设置项详情（说明文本与禁用原因）不在面板内常驻占位，只在悬停时以说明浮层展示；
+  // 同时保留 sr-only 文本供读屏通过 aria-describedby 读取。
+  const detailText = [
+    setting.description,
+    !enabled ? (setting.disabledHint ?? '当前条件下此项不生效') : null,
+  ]
+    .filter(Boolean)
+    .join('\n')
+  const hoverDetailProps = detailText
+    ? {
+        onMouseEnter: (e: ReactMouseEvent<HTMLElement>) => showHoverTip(e, detailText, true),
+        onMouseLeave: scheduleHideHoverTip,
+        // 开始操作控件（例如打开下拉）时立刻收起说明浮层，避免盖住选框弹层。
+        onPointerDown: hideHoverTip,
+      }
+    : {}
+  const detailSrNode = detailText ? (
+    <span id={detailId} className="sr-only">
+      {detailText}
+    </span>
+  ) : null
+  const detailAria = detailText ? detailId : undefined
   const labelNode = (
     <span className="setting-label">
       {setting.label}
@@ -1084,120 +1903,145 @@ function SettingControl({
       )}
     </span>
   )
-  const descNode = setting.description && (
-    <span className="muted small setting-desc">{setting.description}</span>
-  )
-  const disabledNode = !enabled && (
-    <span className="setting-disabled-hint small">
-      {setting.disabledHint ?? '当前条件下此项不生效'}
-    </span>
-  )
 
   if (kind === 'boolean') {
     return (
-      <div className={`setting-field ${enabled ? '' : 'is-disabled'}`}>
+      <div className={`setting-field ${enabled ? '' : 'is-disabled'}`} {...hoverDetailProps}>
         <label className="setting-check-row">
-          <Switch
+          {labelNode}
+          <CheckToggle
             checked={value === '开'}
             disabled={!enabled}
+            ariaDescribedBy={detailAria}
             onChange={(checked) => onChange(settingKey, checked ? '开' : '关')}
           />
-          {labelNode}
         </label>
-        {descNode}
-        {disabledNode}
+        {detailSrNode}
       </div>
     )
   }
 
   if (kind === 'number') {
+    const step = setting.step ?? 1
+    const min = setting.min ?? -Infinity
+    const max = setting.max ?? Infinity
+    const current = Number(value)
+    const safe = Number.isFinite(current) ? current : 0
+    const canDecrease = enabled && safe > min
+    const canIncrease = enabled && safe < max
+    const nudge = (direction: 1 | -1) => {
+      const next = Math.min(max, Math.max(min, safe + direction * step))
+      onChange(settingKey, String(Number(next.toFixed(6))))
+    }
     return (
-      <label className={`setting-field ${enabled ? '' : 'is-disabled'}`}>
+      <div
+        className={`setting-field setting-field-number ${enabled ? '' : 'is-disabled'}`}
+        {...hoverDetailProps}
+      >
         {labelNode}
         <span className="setting-number-row">
+          <button
+            type="button"
+            className="num-stepper-btn"
+            aria-label={`减小 ${setting.label}`}
+            disabled={!canDecrease}
+            onClick={() => nudge(-1)}
+          >
+            <span aria-hidden="true">−</span>
+          </button>
           <input
+            className="num-field"
             type="number"
+            aria-label={setting.label}
+            aria-describedby={detailAria}
             value={value}
             min={setting.min}
             max={setting.max}
-            step={setting.step ?? 1}
+            step={step}
             disabled={!enabled}
             onChange={(e) => {
               const raw = e.target.value
               if (raw === '') return
               const num = Number(raw)
               if (!Number.isFinite(num)) return
-              const min = setting.min ?? -Infinity
-              const max = setting.max ?? Infinity
               onChange(settingKey, String(Math.min(max, Math.max(min, num))))
             }}
           />
+          <button
+            type="button"
+            className="num-stepper-btn"
+            aria-label={`增大 ${setting.label}`}
+            disabled={!canIncrease}
+            onClick={() => nudge(1)}
+          >
+            <span aria-hidden="true">+</span>
+          </button>
           {setting.unit && <span className="muted small setting-unit">{setting.unit}</span>}
         </span>
-        {descNode}
-        {disabledNode}
-      </label>
+        {detailSrNode}
+      </div>
     )
   }
 
   if (kind === 'text') {
     return (
-      <label className={`setting-field ${enabled ? '' : 'is-disabled'}`}>
+      <label className={`setting-field ${enabled ? '' : 'is-disabled'}`} {...hoverDetailProps}>
         {labelNode}
         <input
           type="text"
           value={value}
           disabled={!enabled}
+          aria-describedby={detailAria}
           onChange={(e) => onChange(settingKey, e.target.value)}
         />
-        {descNode}
-        {disabledNode}
+        {detailSrNode}
       </label>
     )
   }
 
   return (
-    <label className={`setting-field ${enabled ? '' : 'is-disabled'}`}>
+    <div className={`setting-field ${enabled ? '' : 'is-disabled'}`} {...hoverDetailProps}>
       {labelNode}
-      <select
+      <AnimatedSelect
         value={value}
+        options={setting.options ?? []}
         disabled={!enabled}
-        onChange={(e) => onChange(settingKey, e.target.value)}
-      >
-        {(setting.options ?? []).map((opt) => (
-          <option key={opt} value={opt}>
-            {opt}
-          </option>
-        ))}
-      </select>
-      {descNode}
-      {disabledNode}
-    </label>
+        ariaLabel={setting.label}
+        ariaDescribedBy={detailAria}
+        onChange={(next) => onChange(settingKey, next)}
+      />
+      {detailSrNode}
+    </div>
   )
 }
 
-/** 自研开关控件：保留原生 checkbox 语义与键盘焦点，用滑动拨块表现开关状态。 */
-function Switch({
+/** 勾选与取消控件：保留原生 checkbox 语义与键盘焦点，用绿色 ✓ / 红色 ✕ 表现状态。 */
+function CheckToggle({
   checked,
   disabled = false,
+  ariaDescribedBy,
   onChange,
 }: {
   checked: boolean
   disabled?: boolean
+  ariaDescribedBy?: string
   onChange: (checked: boolean) => void
 }) {
+  const d = checked ? 'M4.5 12.5 10 18 19.5 6.5' : 'M6 6 18 18M18 6 6 18'
   return (
-    <span className={`switch ${checked ? 'is-on' : ''} ${disabled ? 'is-disabled' : ''}`}>
+    <span className={`check-toggle ${checked ? 'is-on' : ''} ${disabled ? 'is-disabled' : ''}`}>
       <input
         type="checkbox"
-        className="switch-input"
+        className="check-toggle-input"
         checked={checked}
         disabled={disabled}
+        aria-describedby={ariaDescribedBy}
         onChange={(e) => onChange(e.target.checked)}
       />
-      <span className="switch-track" aria-hidden>
-        <span className="switch-thumb" />
-      </span>
+      <svg className="check-toggle-mark" viewBox="0 0 24 24" aria-hidden="true">
+        <path className="check-edge" d={d} />
+        <path className="check-fill" d={d} />
+      </svg>
     </span>
   )
 }
@@ -1524,67 +2368,37 @@ function SettingsPage({
               更改启动路径
             </button>
           </div>
-          <label className="settings-row">
+          <div className="settings-row">
             <span>
               <strong>界面语言</strong>
               <span className="muted small settings-desc">
                 显示界面的语言；当模组或翻译模组包含多个语言目录时，也按这里的设置挑选对应语言的设置文案与译文。
               </span>
             </span>
-            <select value={language} onChange={(e) => onLanguageChange(e.target.value)}>
-              <option value="简体中文">简体中文</option>
-              <option value="English">English</option>
-            </select>
-          </label>
+            <AnimatedSelect
+              value={language}
+              options={['简体中文', 'English']}
+              ariaLabel="界面语言"
+              onChange={onLanguageChange}
+            />
+          </div>
           <label className="settings-row">
             <span>
               <strong>关闭窗口时最小化到托盘</strong>
               <span className="muted small settings-desc">客户端运行时可用；原型仅展示设置项。</span>
             </span>
-            <Switch checked={minimizeOnClose} onChange={setMinimizeOnClose} />
+            <CheckToggle checked={minimizeOnClose} onChange={setMinimizeOnClose} />
           </label>
           <label className="settings-row">
             <span>
               <strong>自动检查更新</strong>
               <span className="muted small settings-desc">启动客户端时检查新版本。</span>
             </span>
-            <Switch checked={checkUpdates} onChange={setCheckUpdates} />
+            <CheckToggle checked={checkUpdates} onChange={setCheckUpdates} />
           </label>
         </div>
       </section>
       <p className="muted small">mod 的启用、排序和 mod 设置请在「Mod」页查看与修改；它们会随组合一起保存。</p>
     </div>
-  )
-}
-
-const PLACEHOLDER_TEXT: Record<
-  Exclude<Page, 'launch' | 'combos' | 'mods' | 'settings'>,
-  { title: string; body: string }
-> = {
-  versions: {
-    title: '版本管理（范围内模块，原型下一阶段补全）',
-    body: '规划内容：本地 mod 版本列表、版本对比与回滚。本原型当前聚焦两条主任务（保存组合、切换组合）与语音/恢复分支。',
-  },
-  git: {
-    title: 'git 版本（范围内模块，原型下一阶段补全）',
-    body: '规划内容：查看并切换本地 git 版本。注意与「组合」区分：组合切换换的是启用项、加载顺序与设置；git 版本切换换的是本地 mod 代码版本。',
-  },
-  about: {
-    title: '简介编辑（范围内模块，原型下一阶段补全）',
-    body: '规划内容：在本地编辑 mod 的简介与说明文本。',
-  },
-  publish: {
-    title: '发布与上传（范围内模块，原型下一阶段补全）',
-    body: '规划内容：发布前检查（版本号、依赖、简介）与上传到创意工坊的确认步骤。上传是不可逆的外部动作，需先核对再确认；本工具不做 mod 平台的搜索、下载与社区。',
-  },
-}
-
-function PlaceholderPage({ page }: { page: Exclude<Page, 'launch' | 'combos' | 'mods' | 'settings'> }) {
-  const info = PLACEHOLDER_TEXT[page]
-  return (
-    <section className="panel">
-      <h2>{info.title}</h2>
-      <p className="muted">{info.body}</p>
-    </section>
   )
 }
