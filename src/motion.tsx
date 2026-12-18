@@ -178,7 +178,8 @@ export function AnimatedSelect({
     const el = triggerRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
-    const estHeight = options.length * 34 + 24
+    // 菜单本身限高 280px 并内部滚动；估算高度同步封顶，选项很多时（如 29 种创意工坊语言）也能正确向上展开。
+    const estHeight = Math.min(options.length * 34 + 24, 296)
     const above = rect.bottom + 8 + estHeight > window.innerHeight && rect.top > estHeight + 8
     const minWidth = Math.max(rect.width, 132)
     const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - minWidth - 12))

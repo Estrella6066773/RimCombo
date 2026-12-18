@@ -1,4 +1,4 @@
-// 本地模组开发工作区：开发者自己选择磁盘上的模组文件夹，读写 About.xml 与 About/ 下的图标、封面。
+// 本地模组管理工作区：开发者自己选择磁盘上的模组文件夹，读写 About.xml 与 About/ 下的图标、封面。
 // 合规边界：
 // - 只操作用户主动选择的目录（File System Access API，需 Chromium / Edge），不扫描无关磁盘路径。
 // - 只改 About/About.xml 的 name / description，以及 About/ModIcon.png、About/Preview.png；
@@ -95,7 +95,10 @@ function isImagePng(bytes: Uint8Array): boolean {
   return sig.every((b, i) => bytes[i] === b)
 }
 
-function imageDimensions(url: string): Promise<{ width: number; height: number }> {
+function imageDimensions(
+  url: string,
+  invalidMessage = '无法读取图片，请确认文件是有效的 PNG。',
+): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => {
@@ -105,7 +108,7 @@ function imageDimensions(url: string): Promise<{ width: number; height: number }
       }
       resolve({ width: img.naturalWidth, height: img.naturalHeight })
     }
-    img.onerror = () => reject(new Error('无法读取图片，请确认文件是有效的 PNG。'))
+    img.onerror = () => reject(new Error(invalidMessage))
     img.src = url
   })
 }
@@ -138,6 +141,60 @@ export async function validatePngFile(
   } finally {
     URL.revokeObjectURL(url)
   }
+}
+
+/** Steam 创意工坊主预览图与额外预览图的共同限制：单张必须小于 1 MB。 */
+export const WORKSHOP_IMAGE_MAX_BYTES = 1024 * 1024
+
+const WORKSHOP_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif'])
+const WORKSHOP_COVER_TYPES = new Set(['image/png', 'image/jpeg'])
+
+function workshopImageType(file: File): string {
+  if (file.type) return file.type
+  const name = file.name.toLowerCase()
+  if (name.endsWith('.png')) return 'image/png'
+  if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg'
+  if (name.endsWith('.gif')) return 'image/gif'
+  return ''
+}
+
+/**
+ * 校验创意工坊图片：Steam 接受 PNG / JPG / GIF，单张须小于 1MB。
+ * 主预览图还要注意尺寸（建议 1024×1024 正方形，至少 512×512）；
+ * 尺寸不符合推荐规格时不阻止选择，而是在图片管理里给出提示。
+ */
+export async function validateWorkshopImageFile(
+  file: File,
+  role: 'cover' | 'gallery',
+): Promise<{ blob: Blob; width: number; height: number; size: number }> {
+  if (file.size === 0) throw new Error('所选文件为空，请重新选择图片。')
+  if (file.size >= WORKSHOP_IMAGE_MAX_BYTES) {
+    throw new Error(
+      `图片必须小于 1 MB（Steam 限制），当前 ${formatMb(file.size)}。`,
+    )
+  }
+  const type = workshopImageType(file)
+  if (!WORKSHOP_IMAGE_TYPES.has(type) || (role === 'cover' && !WORKSHOP_COVER_TYPES.has(type))) {
+    throw new Error(
+      role === 'cover'
+        ? '创意工坊主预览图仅支持 PNG / JPG 格式。'
+        : '创意工坊额外预览图仅支持 PNG / JPG / GIF 格式。',
+    )
+  }
+  const url = URL.createObjectURL(file)
+  try {
+    const { width, height } = await imageDimensions(
+      url,
+      '无法读取图片，请确认文件是有效的 PNG / JPG / GIF 图片。',
+    )
+    return { blob: new Blob([file], { type }), width, height, size: file.size }
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function formatMb(bytes: number): string {
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
 function listEntries(dir: DevDirHandle): Promise<(DevDirHandle | DevFileHandle)[]> {

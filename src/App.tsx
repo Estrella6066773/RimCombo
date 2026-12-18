@@ -73,6 +73,7 @@ import type {
   ModLayoutNode,
   SettingDef,
   WorkshopDraft,
+  WorkshopMedia,
 } from './types'
 
 type Page = 'launch' | 'combos' | 'mods' | 'settings' | 'dev'
@@ -102,7 +103,7 @@ const PAGE_TITLES: Record<Page, string> = {
   combos: '组合',
   mods: 'Mod',
   settings: '设置',
-  dev: '模组开发',
+  dev: '模组管理',
 }
 
 const WORKSHOP_DRAFTS_STORAGE_KEY = 'rimdeck.workshopDrafts.v1'
@@ -186,7 +187,7 @@ export default function App() {
   const [rawLocalFolders, setRawLocalFolders] = useState<RawModFolder[]>([])
   /** 启动器界面语言：本地模组存在多个语言 Keyed/译文时，按它挑选。 */
   const [uiLanguage, setUiLanguage] = useState('简体中文')
-  /** 开发者模式：在设置中启用后才显示开发者分组与「模组开发」页面。 */
+  /** 开发者模式：在设置中启用后才显示开发者分组与「模组管理」页面。 */
   const [developerMode, setDeveloperMode] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(DEVELOPER_MODE_STORAGE_KEY) === '1'
@@ -199,6 +200,7 @@ export default function App() {
    * - savedPackages / packageDrafts：模组包内置资料（About.xml 标题与简介、ModIcon、Preview），与创意工坊草稿分开。
    * - localWorkspace：用户选择的本地工作区（真实读写 About/），为 null 时使用演示模组。
    * - workshopDrafts：创意工坊多语言标题与简介草稿，按模组保存在本浏览器，不写入模组包。
+   * - workshopMedia：创意工坊主预览图与额外预览图（仅当前页面内存，不上传）。
    */
   const [savedPackages, setSavedPackages] = useState<Record<string, DevPackage>>(() =>
     initialDemoPackages(),
@@ -217,6 +219,7 @@ export default function App() {
       return {}
     }
   })
+  const [workshopMedia, setWorkshopMedia] = useState<Record<string, WorkshopMedia>>({})
   const [devModId, setDevModId] = useState('demo:betterloading')
   const [devModule, setDevModule] = useState<DevModuleKey>('package')
 
@@ -616,7 +619,7 @@ export default function App() {
     setFeedback({ message: '已撤销，恢复切换前的配置', canUndo: false })
   }
 
-  // ---- 开发者分组：模组包资料（About/）、本地工作区、创意工坊草稿 ----
+  // ---- 开发者分组（模组管理）：模组包资料（About/）、本地工作区、创意工坊草稿与图片 ----
   function handlePackageDraftChange(modId: string, draft: DevPackage) {
     setPackageDrafts((prev) => ({ ...prev, [modId]: draft }))
   }
@@ -702,7 +705,11 @@ export default function App() {
     setWorkshopDrafts((prev) => ({ ...prev, [modId]: draft }))
   }
 
-  /** 切换开发者模式：关闭后立即隐藏「开发者」分组，并阻止进入「模组开发」页。 */
+  function handleWorkshopMediaChange(modId: string, media: WorkshopMedia) {
+    setWorkshopMedia((prev) => ({ ...prev, [modId]: media }))
+  }
+
+  /** 切换开发者模式：关闭后立即隐藏「开发者」分组，并阻止进入「模组管理」页。 */
   function handleDeveloperModeChange(enabled: boolean) {
     setDeveloperMode(enabled)
     if (!enabled && page === 'dev') setPage('launch')
@@ -862,7 +869,7 @@ export default function App() {
             items: [
               {
                 id: 'dev' as Page,
-                label: '模组开发',
+                label: '模组管理',
                 hint: dirtyPackageIds.size > 0 ? `${dirtyPackageIds.size} 未保存` : undefined,
               },
             ],
@@ -1102,6 +1109,8 @@ export default function App() {
               onSavePackage={handleSavePackage}
               workshopDrafts={workshopDrafts}
               onWorkshopDraftChange={handleWorkshopDraftChange}
+              workshopMedia={workshopMedia}
+              onWorkshopMediaChange={handleWorkshopMediaChange}
               selectedModId={devModId}
               onSelectMod={setDevModId}
               module={devModule}
@@ -2867,7 +2876,7 @@ function SettingsPage({
             <span>
               <strong>开发者模式</strong>
               <span className="muted small settings-desc">
-                启用后侧栏显示「开发者」分组，可使用「模组开发」工作台；关闭后隐藏该分组。此设置保存在本浏览器。
+                启用后侧栏显示「开发者」分组，可使用「模组管理」工作台；关闭后隐藏该分组。此设置保存在本浏览器。
               </span>
             </span>
             <CheckToggle checked={developerMode} onChange={onDeveloperModeChange} />

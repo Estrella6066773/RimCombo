@@ -4151,9 +4151,9 @@ button {
   animation-delay: 160ms;
 }
 
-/* ---------- 开发者分组：按模组管理的模组开发工作台 ---------- */
+/* ---------- 开发者分组：按模组管理的模组管理工作台 ---------- */
 
-/* 模组开发页给三栏 / 左右分栏留出更多宽度，减少左右内边距。 */
+/* 模组管理页给三栏 / 左右分栏留出更多宽度，减少左右内边距。 */
 .content-dev {
   max-width: 1320px;
   padding: 18px 20px 36px;
@@ -4244,14 +4244,9 @@ button {
   align-items: start;
 }
 
-.publish-layout {
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-}
-
 /* 右侧模块区足够宽时才并排；过窄时自动改为上下堆叠，避免两栏都被挤扁。 */
 @container (max-width: 480px) {
-  .dev-split,
-  .publish-layout {
+  .dev-split {
     grid-template-columns: 1fr;
   }
 }
@@ -4366,41 +4361,6 @@ button {
   margin-top: 2px;
 }
 
-.dev-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.dev-preview {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  border: var(--info-box-border-w) solid var(--info-box-border);
-  border-radius: 0;
-  background: var(--info-box-face);
-}
-
-.dev-preview-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.dev-preview-title {
-  font-size: 15px;
-  font-weight: 650;
-}
-
-.dev-preview-desc {
-  color: var(--ink);
-  font-size: 13.5px;
-  line-height: 1.6;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
-
 .dev-actions {
   display: flex;
   align-items: center;
@@ -4433,155 +4393,168 @@ button {
   overflow-wrap: anywhere;
 }
 
-/* 模组包内置素材：About/ModIcon.png 与 About/Preview.png */
-.package-assets {
+/* 模组管理 / 创意工坊工作台：单面板布局（左栏编辑 / 右栏预览 / 底部保存或发布） */
+.studio-panel {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-.package-asset-field {
-  gap: 6px;
-}
-
-.package-asset-row {
+.studio-head {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.package-asset-info {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 200px;
-}
-
-.package-asset-info p {
-  margin: 0;
-}
-
-.asset-preview-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 84px;
-  height: 84px;
-  border: 2px solid var(--info-box-border);
-  background: var(--info-box-face);
-}
-
-.asset-preview-cover {
-  display: flex;
-  width: min(248px, 100%);
-  aspect-ratio: 16 / 9;
-  border: 2px solid var(--info-box-border);
-  background: var(--info-box-face);
-  overflow: hidden;
-}
-
-.asset-preview-cover img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.asset-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: 100%;
-  height: 100%;
-  padding: 10px;
-  color: var(--muted);
-  text-align: center;
-  font-size: 12.5px;
-}
-
-.asset-placeholder small {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.asset-warn {
-  margin: 0;
-  color: var(--warn-ink);
-}
-
-/* 创意工坊多语言草稿：固定列出 Steam 支持的语言，直接切换编辑 */
-.workshop-lang-switcher {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 10px 0 12px;
-}
-
-.workshop-lang-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.workshop-lang-tab.is-incomplete:not(.btn-primary) {
-  color: var(--warn-ink);
-}
-
-.workshop-lang-badge {
-  padding: 0 4px;
-  border: 1px solid rgba(0, 0, 0, 0.28);
-  background: rgba(0, 0, 0, 0.22);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1.45;
-  white-space: nowrap;
-}
-
-.workshop-lang-dot {
-  width: 6px;
-  height: 6px;
-  flex: 0 0 6px;
-  border-radius: 50%;
-  background: var(--accent-ink);
-  box-shadow: 0 0 0 1px rgba(20, 24, 20, 0.35);
-}
-
-.workshop-lang-dot.is-incomplete {
-  background: var(--warn-ink);
-}
-
-.workshop-lang-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  background: var(--surface-soft);
-}
-
-.workshop-lang-editor.is-default {
-  border-color: var(--warn-line);
-  box-shadow: inset 3px 0 0 var(--accent-hover);
-}
-
-.workshop-lang-head {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.studio-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.studio-heading h2 {
+  margin: 0;
+}
+
+.section-head-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* “？”教程按钮与教程弹窗：把界面里冗长的说明收进按需打开的教程。 */
+.studio-help-btn {
+  flex: 0 0 auto;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.tutorial-modal {
+  width: min(620px, 100%);
+  gap: 12px;
+}
+
+.tutorial-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tutorial-head h2 {
+  margin: 2px 0 0;
+}
+
+.tutorial-close {
+  flex: 0 0 auto;
+}
+
+.tutorial-intro {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.tutorial-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tutorial-section {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.tutorial-section h3 {
+  margin: 0 0 5px;
+  color: var(--ink);
+  font-size: 13.5px;
+}
+
+.tutorial-section ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 1.15em;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.tutorial-section li::marker {
+  color: var(--accent-ink);
+}
+
+.tutorial-section strong {
+  color: var(--ink);
+}
+
+.tutorial-section code {
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  color: var(--ink);
+  font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  font-size: 12px;
+}
+
+.studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: 20px;
+  align-items: start;
+}
+
+@container (max-width: 820px) {
+  .studio-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 左栏：语言、文案与图片 */
+.studio-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.workshop-lang-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 10px;
   flex-wrap: wrap;
 }
 
-.workshop-lang-title {
+.workshop-lang-picker {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 320px;
+}
+
+.workshop-lang-label {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.workshop-lang-summary {
+  margin: -6px 0 0;
 }
 
 .workshop-lang-actions {
@@ -4591,29 +4564,714 @@ button {
   flex-wrap: wrap;
 }
 
-.workshop-preview-details {
-  margin: 4px 0 10px;
+.studio-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.workshop-preview-box {
+.studio-counter {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-counter.is-over {
+  color: var(--warn-ink);
+  font-weight: 700;
+}
+
+/* 图片条：主预览图与额外截图排成一组卡片 */
+.studio-media {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.studio-media-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.studio-media-head h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.studio-media-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.studio-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+.studio-tile.is-cover {
+  border-color: var(--line-strong);
+}
+
+.studio-tile-thumb {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  overflow: hidden;
+}
+
+.studio-tile-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 模组图标需完整显示，不能被封面比例的素材格裁切。 */
+.studio-tile-thumb.is-contain img {
+  object-fit: contain;
+}
+
+.studio-tile-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 5px;
+  border: 1px solid #6d5729;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.studio-tile-badge.is-index {
+  border-color: var(--line-strong);
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+.studio-tile-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.studio-tile-info strong {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-tile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.studio-tile-actions .btn {
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+.studio-tile-add-wrap {
+  display: flex;
+  min-width: 0;
+}
+
+.studio-tile-add {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  min-height: 118px;
+  padding: 10px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--surface-inset);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-2) var(--ease-standard),
+    border-color var(--dur-2) var(--ease-standard);
+}
+
+.studio-tile-add:hover:not(:disabled) {
+  border-color: var(--focus);
+  background: #162026;
+}
+
+.studio-tile-add:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.studio-tile-add:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.studio-tile-add-icon {
+  color: var(--accent-ink);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.studio-tile-add .muted {
+  font-weight: 400;
+}
+
+.studio-media-note {
+  margin: 0;
+}
+
+.studio-media-ok {
+  color: var(--accent-ink);
+}
+
+.studio-media-warn {
+  color: var(--warn-ink);
+}
+
+/* 右栏：Steam 创意工坊实时预览 */
+.studio-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.studio-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.studio-preview-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.studio-preview-title h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+/* 模组资料右栏：游戏内模组列表信息预览 */
+.package-preview-frame {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: var(--info-box-border-w) solid var(--info-box-border);
+  background: var(--info-box-face);
+}
+
+.package-preview-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+.package-preview-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.package-preview-crumb {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.package-preview-name {
+  color: var(--ink-strong, var(--ink));
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.package-preview-desc {
+  padding: 10px 12px;
+}
+
+.package-preview-desc-head {
+  margin-bottom: 4px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.package-preview-desc p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.65;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.workshop-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+/* 简介输入窗口：顶部「原文 / 预览」切换，原文为可编辑的 BBCode，预览按 Steam 规则渲染。 */
+.workshop-desc-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: var(--info-box-border-w) solid var(--info-box-border);
+  background: var(--info-box-face);
+  transition: box-shadow var(--dur-2) var(--ease-standard);
+}
+
+.workshop-desc-shell:focus-within {
+  box-shadow: 0 0 0 4px rgba(138, 106, 53, 0.3);
+}
+
+.workshop-desc-shell-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+.workshop-desc-shell textarea {
+  width: 100%;
+  min-height: 196px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--ink);
+  resize: vertical;
+}
+
+.workshop-desc-shell textarea:hover,
+.workshop-desc-shell textarea:focus-visible {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+
+.workshop-desc-preview {
+  min-height: 196px;
+  max-height: 420px;
+  padding: 10px 12px;
+  overflow-y: auto;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.workshop-desc-preview:focus-visible {
+  outline: none;
+}
+
+.workshop-desc-preview p {
+  margin: 0;
+}
+
+.workshop-desc-preview > .bb-h1:first-child,
+.workshop-desc-preview > .bb-h2:first-child,
+.workshop-desc-preview > .bb-h3:first-child {
+  margin-top: 0;
+}
+
+/* 创意工坊预览：按 Steam 创意工坊条目页结构呈现标题、BBCode 简介与图片 */
+.workshop-page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: var(--info-box-border-w) solid var(--info-box-border);
+  background: var(--info-box-face);
+}
+
+.workshop-page-hero {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+.workshop-page-media {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.workshop-page-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 10;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-inset);
+  overflow: hidden;
+}
+
+.workshop-page-stage img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.studio-media-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.studio-media-placeholder strong {
+  color: var(--ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.studio-media-placeholder span {
+  font-size: 12px;
+}
+
+.workshop-page-thumbs {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
-.workshop-preview-title {
-  margin-bottom: 4px;
-  font-size: 14px;
-  font-weight: 650;
+.workshop-thumb {
+  width: 58px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface-inset);
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-2) var(--ease-standard),
+    box-shadow var(--dur-2) var(--ease-standard);
+}
+
+.workshop-thumb:hover {
+  border-color: var(--line-strong);
+}
+
+.workshop-thumb.is-active {
+  border-color: var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--accent-hover);
+}
+
+.workshop-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.workshop-page-info {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.workshop-page-breadcrumb {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.workshop-page-title {
+  color: var(--ink-strong, var(--ink));
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.workshop-title-diff {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.workshop-title-diff.is-changed {
+  border-color: var(--accent-line, var(--warn-line));
   color: var(--ink);
 }
 
-.workshop-preview-desc {
-  white-space: pre-wrap;
+.workshop-title-diff.is-warn {
+  border-color: var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+
+.workshop-title-old {
+  color: var(--muted);
+  text-decoration: line-through;
   overflow-wrap: anywhere;
-  font-size: 13px;
-  line-height: 1.55;
+}
+
+.workshop-title-new {
+  color: var(--ink-strong, var(--ink));
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.workshop-page-byline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   color: var(--ink);
+  font-size: 13px;
+}
+
+.workshop-page-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.workshop-subscribe-mock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 16px;
+  border: 1px solid #223815;
+  background: #446b2d;
+  color: #f2f7e8;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+  cursor: default;
+  user-select: none;
+}
+
+.workshop-page-desc {
+  padding-bottom: 10px;
+}
+
+.workshop-page-desc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.workshop-page-desc-body {
+  padding: 10px 12px 4px;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.workshop-page-desc-body p {
+  margin: 0;
+}
+
+/* Steam BBCode 在预览中的渲染样式 */
+.bb-h1,
+.bb-h2,
+.bb-h3 {
+  color: var(--ink-strong, var(--ink));
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.bb-h1 {
+  margin: 10px 0 4px;
+  font-size: 18px;
+}
+
+.bb-h2 {
+  margin: 10px 0 4px;
+  font-size: 15.5px;
+  color: #e3c47f;
+}
+
+.bb-h3 {
+  margin: 8px 0 3px;
+  font-size: 14px;
+}
+
+.workshop-page-desc-body > .bb-h1:first-child,
+.workshop-page-desc-body > .bb-h2:first-child,
+.workshop-page-desc-body > .bb-h3:first-child {
+  margin-top: 0;
+}
+
+.bb-list {
+  margin: 4px 0 8px;
+  padding-left: 22px;
+}
+
+.bb-list li {
+  margin: 2px 0;
+}
+
+.bb-quote {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent-hover);
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+
+.bb-quote-author {
+  margin-bottom: 2px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.bb-code {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  color: var(--ink);
+  font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.bb-hr {
+  margin: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--line-strong);
+}
+
+.bb-link {
+  color: #9cbbcf;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.bb-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 8px 0;
+  border: 1px solid var(--line);
+}
+
+.bb-img-error {
+  display: block;
+  margin: 8px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.studio-preview-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.studio-preview-meta .is-over {
+  color: var(--warn-ink);
+  font-weight: 700;
+}
+
+.workshop-bbcode-warn {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.workshop-bbcode-warn .dev-code {
+  margin: 0 2px;
 }
 
 .dev-kv {
@@ -4676,101 +5334,150 @@ button {
   line-height: 1.6;
 }
 
-/* 发布与上传 */
-.publish-checks {
+/* 创意工坊发布区：合并上传前检查、导出与模拟上传到同一面板底部 */
+.studio-footer {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 
-.publish-check {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 9px 10px;
-  border: 1px solid var(--line);
-  background: var(--surface-soft);
-}
-
-.publish-check.is-pass {
-  border-left: 3px solid var(--accent-hover);
-}
-
-.publish-check.is-fail {
-  border-left: 3px solid var(--danger);
-}
-
-.publish-check-icon {
-  flex: 0 0 20px;
-  width: 20px;
-  height: 20px;
-  margin-top: 1px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--line-strong);
-  background: var(--surface-inset);
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.publish-check.is-pass .publish-check-icon {
-  border-color: #6d5729;
-  color: var(--accent-ink);
-}
-
-.publish-check.is-fail .publish-check-icon {
-  border-color: #8a4a3d;
-  color: #f3b4a4;
-}
-
-.publish-check-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.publish-check-head {
+.studio-footer-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px 14px;
   flex-wrap: wrap;
 }
 
-.publish-check-head strong {
-  font-size: 13.5px;
+.studio-footer-title {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
-.publish-check-status {
+.studio-footer-title h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.studio-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+}
+
+.workshop-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 4px 14px;
+}
+
+.workshop-check {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 7px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-left: 3px solid var(--line-strong);
+  background: var(--surface-soft);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.workshop-check.is-pass {
+  border-left-color: var(--accent-hover);
+}
+
+.workshop-check.is-fail {
+  grid-column: 1 / -1;
+  border-left-color: var(--danger);
+}
+
+.workshop-check-icon {
+  color: var(--accent-ink);
+  font-weight: 800;
+  text-align: center;
+}
+
+.workshop-check.is-fail .workshop-check-icon {
+  color: #f3b4a4;
+}
+
+.workshop-check-label {
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.workshop-check-status {
+  color: #e3c47f;
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
 }
 
-.publish-check.is-pass .publish-check-status {
-  color: #e3c47f;
-}
-
-.publish-check.is-fail .publish-check-status {
+.workshop-check.is-fail .workshop-check-status {
   color: #f3b4a4;
 }
 
-.publish-check-main p {
+.workshop-check-extra {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+}
+
+.workshop-check-extra p {
+  margin: 0;
   line-height: 1.5;
 }
 
-.publish-check-main .link-btn {
+.workshop-check-extra .link-btn {
   align-self: flex-start;
-  margin-top: 2px;
+  margin-left: 0;
 }
 
-.dev-demo-row {
-  margin: 8px -10px 2px;
-  padding: 10px 10px;
-  border-top: 1px solid var(--line);
+.studio-footer-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+}
+
+.workshop-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   cursor: pointer;
+}
+
+.workshop-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.workshop-toggle-text strong {
+  font-weight: 600;
+}
+
+.workshop-toggle-row.is-demo {
+  flex: 0 0 auto;
 }
 
 .upload-status {
@@ -4840,10 +5547,6 @@ button {
 
 .upload-result .dev-actions {
   margin-top: 2px;
-}
-
-.publish-blocked {
-  color: #f0d27a;
 }
 
 @media (max-width: 960px) {

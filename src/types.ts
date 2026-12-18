@@ -157,6 +157,16 @@ export interface WorkshopDraft {
   entries: WorkshopEntry[]
 }
 
+/**
+ * 创意工坊条目的图片素材（与模组包 About/ 图片互相独立）：
+ * - cover：主预览图（Steam 创意工坊缩略图，建议正方形 1024×1024，至少 512×512，小于 1MB）。
+ * - gallery：额外预览图 / 画廊截图，按顺序展示。
+ */
+export interface WorkshopMedia {
+  cover?: DevImage
+  gallery: DevImage[]
+}
+
 /** 创意工坊模块用到的模组元数据（模拟数据）。 */
 export interface PublishMeta {
   packageId: string
