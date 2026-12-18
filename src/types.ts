@@ -72,10 +72,21 @@ export interface ModInfo {
   translationTargets?: TranslationTarget[]
 }
 
+/**
+ * 「已启用」列表的分组布局节点：叶子是模组，分组可包含模组与嵌套分组。
+ * 分组只改变 Mod 页的组织方式，不会改变 enabled 的平铺加载顺序；
+ * 折叠等纯视图状态不存放在配置里。
+ */
+export type ModLayoutNode =
+  | { kind: 'mod'; id: string }
+  | { kind: 'group'; id: string; name: string; children: ModLayoutNode[] }
+
 /** 一套可保存/应用的配置：启用的模组（有序）+ 所有设置值。 */
 export interface ConfigState {
   enabled: string[]
   settings: Record<string, string>
+  /** 「已启用」列表的分组布局（可选，兼容旧组合）；存在时 enabled 始终等于它的平铺结果。 */
+  layout?: ModLayoutNode[]
 }
 
 export interface Combo {
@@ -93,38 +104,60 @@ export interface Install {
   version: string
 }
 
-/** 简介编辑页的本地草稿：名称与说明文本（对应 About.xml 的 name / description）。 */
-export interface AboutDraft {
+/**
+ * 模组包内的图片素材（About/ModIcon.png 或 About/Preview.png）。
+ * 本地工作区从磁盘读取；演示工作区仅存在于当前页面。
+ */
+export interface DevImage {
+  url: string
+  fileName: string
+  size: number
+  width: number
+  height: number
+  /** 本次新选择、尚未保存到工作区的图片（pending 为待写入的 PNG 数据）。 */
+  staged?: boolean
+  pending?: Blob
+}
+
+/**
+ * 模组包资料：About.xml 的标题与简介，以及 About/ 下的图标与封面。
+ * 与「创意工坊」模块的标题、简介草稿是两套独立数据，互不覆盖。
+ */
+export interface DevPackage {
   name: string
+  description: string
+  icon?: DevImage
+  cover?: DevImage
+}
+
+/** 开发者工作台里按模组管理的条目（演示工作区或本地工作区）。 */
+export interface DevMod {
+  id: string
+  /** 演示工作区对应的模拟模组 id，用来关联版本 / git 等模拟数据。 */
+  sourceId?: string
+  origin: 'demo' | 'local'
+  name: string
+  author: string
+  version: string
+  description: string
+  packageId: string
+  folderName: string
+}
+
+/** 创意工坊条目的单语言标题与简介草稿。 */
+export interface WorkshopEntry {
+  lang: string
+  title: string
   description: string
 }
 
-/** 版本管理中的单个文件条目，用来计算两个本地版本之间的差异（模拟数据）。 */
-export interface VersionFile {
-  path: string
-  size: string
-  hash: string
+/** 创意工坊条目的多语言草稿：单独保存，不写入模组包。 */
+export interface WorkshopDraft {
+  defaultLang: string
+  entries: WorkshopEntry[]
 }
 
-/** 本地模组的一条版本记录（模拟数据，不读写真实文件）。 */
-export interface ModVersionRecord {
-  id: string
-  version: string
-  date: string
-  note: string
-  files: VersionFile[]
-}
-
-/** 本地模组仓库的一条 git 提交记录（模拟数据，不调用真实 git）。 */
-export interface GitCommit {
-  id: string
-  hash: string
-  subject: string
-  author: string
-  date: string
-}
-
-/** 发布与上传页用到的模组元数据（模拟数据）。 */
+/** 创意工坊模块用到的模组元数据（模拟数据）。 */
 export interface PublishMeta {
   packageId: string
   dependencies: string[]

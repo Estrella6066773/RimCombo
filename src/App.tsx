@@ -10,18 +10,15 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  GIT_COMMITS,
   INITIAL_COMBOS,
   INITIAL_INSTALLS,
   MODS,
-  MOD_VERSION_HISTORY,
   PLATFORM_LABEL,
   cloneConfig,
   initialActiveCombos,
   initialConfigs,
-  initialGitHeads,
-  initialVersionIds,
   isModifiedSetting,
+  publishMetaFor,
   settingKey,
 } from './data'
 import { DeveloperWorkspace, type DevModuleKey } from './DeveloperPages'
@@ -29,7 +26,35 @@ import { DirtyPromptDialog, SaveComboDialog, SwitchPreviewDialog } from './Dialo
 import { ModIcon, PlatformBadge, PlatformIcon } from './icons'
 import { ModImportDialog, type ImportedModEntry } from './ModImportDialog'
 import type { RawModFolder } from './localModImport'
+import {
+  applyLocalWrite,
+  isPackageDirty,
+  packageFromLocalMod,
+  pickLocalWorkspace,
+  revokeWorkspaceUrls,
+  settleDevImage,
+  writeLocalPackage,
+  type LocalWorkspace,
+} from './localWorkspace'
 import { parseModFolders } from './modReader'
+import {
+  appendModToLayout,
+  collectGroupNames,
+  configWithLayout,
+  flattenLayout,
+  groupModWithTarget,
+  groupNodeKey,
+  insertModRelative,
+  layoutOfConfig,
+  layoutsEqual,
+  layoutFromEnabled,
+  modNodeKey,
+  moveNodeByDelta,
+  pruneLayout,
+  removeGroupFromLayout,
+  removeModFromLayout,
+  renameGroupInLayout,
+} from './modGroups'
 import { MOTION, usePresence, usePresenceValue, waitMs } from './motion'
 import {
   AnimatedDetails,
@@ -38,7 +63,17 @@ import {
   type DetailsPhase,
 } from './motion.tsx'
 import { VoicePanel } from './VoicePanel'
-import type { AboutDraft, Combo, ConfigState, Install, ModInfo, SettingDef } from './types'
+import type {
+  Combo,
+  ConfigState,
+  DevMod,
+  DevPackage,
+  Install,
+  ModInfo,
+  ModLayoutNode,
+  SettingDef,
+  WorkshopDraft,
+} from './types'
 
 type Page = 'launch' | 'combos' | 'mods' | 'settings' | 'dev'
 
@@ -50,24 +85,12 @@ type ModalState =
   | { type: 'import' }
   | null
 
-type UndoState =
-  | {
-      kind: 'combo'
-      config: ConfigState
-      activeComboId: string | null
-      dirty: boolean
-    }
-  | {
-      kind: 'git'
-      modId: string
-      headId: string
-    }
-  | {
-      kind: 'rollback'
-      modId: string
-      versionId: string
-      prevModVersion: string
-    }
+type UndoState = {
+  kind: 'combo'
+  config: ConfigState
+  activeComboId: string | null
+  dirty: boolean
+}
 
 interface Feedback {
   message: string
@@ -82,6 +105,15 @@ const PAGE_TITLES: Record<Page, string> = {
   dev: '模组开发',
 }
 
+const WORKSHOP_DRAFTS_STORAGE_KEY = 'rimdeck.workshopDrafts.v1'
+const DEVELOPER_MODE_STORAGE_KEY = 'rimdeck.developerMode.v1'
+
+function initialDemoPackages(): Record<string, DevPackage> {
+  return Object.fromEntries(
+    MODS.map((m) => [`demo:${m.id}`, { name: m.name, description: m.description }]),
+  )
+}
+
 function nowLabel(): string {
   const d = new Date()
   const p = (n: number) => String(n).padStart(2, '0')
@@ -92,19 +124,36 @@ function comboModNames(combo: Combo, byId: Record<string, ModInfo>): string {
   return combo.config.enabled.map((id) => byId[id]?.name ?? id).join('、')
 }
 
-/** 「未启用」列的可见顺序：优先沿用用户拖拽/双击产生的顺序，新出现的未启用模组补到末尾。 */
-function visibleDisabledIds(order: string[], enabled: string[], list: ModInfo[]): string[] {
+/**
+ * 「未启用」列的可见布局：保留分组结构，滤掉已启用与未知模组（空组自动移除），
+ * 新出现的未启用模组按模组库顺序补到末尾。
+ */
+function normalizeDisabledLayout(
+  layout: ModLayoutNode[],
+  enabled: string[],
+  list: ModInfo[],
+): ModLayoutNode[] {
   const enabledSet = new Set(enabled)
   const known = new Set(list.map((m) => m.id))
-  const result = order.filter((id) => known.has(id) && !enabledSet.has(id))
-  const seen = new Set(result)
+  const pruned = pruneLayout(layout, (id) => known.has(id) && !enabledSet.has(id))
+  const seen = new Set(flattenLayout(pruned))
+  const out = [...pruned]
   for (const mod of list) {
-    if (!enabledSet.has(mod.id) && !seen.has(mod.id)) {
-      result.push(mod.id)
+    if (!enabledSet.has(mod.id) && known.has(mod.id) && !seen.has(mod.id)) {
+      out.push({ kind: 'mod', id: mod.id })
       seen.add(mod.id)
     }
   }
-  return result
+  return out
+}
+
+/** 生成不重复的默认分组名：组 1、组 2……（两列的组名一起避让）。 */
+function nextGroupName(...layouts: ModLayoutNode[][]): string {
+  const names = new Set<string>()
+  for (const layout of layouts) collectGroupNames(layout, names)
+  let n = 1
+  while (names.has(`组 ${n}`)) n++
+  return `组 ${n}`
 }
 
 export default function App() {
@@ -118,8 +167,13 @@ export default function App() {
   )
   const [combos, setCombos] = useState<Combo[]>(() => INITIAL_COMBOS)
   const [mods, setMods] = useState<ModInfo[]>(() => MODS)
-  /** 「未启用」列的显示顺序（仅用于界面排序，不写入组合配置）。 */
-  const [disabledOrder, setDisabledOrder] = useState<string[]>(() => MODS.map((m) => m.id))
+  /** 「未启用」列的分组布局（仅用于界面组织，不写入组合配置）。 */
+  const [disabledLayout, setDisabledLayout] = useState<ModLayoutNode[]>(() =>
+    layoutFromEnabled(MODS.map((m) => m.id)),
+  )
+  /** 已折叠的分组 id（纯视图状态，不写入组合配置，也不标记未保存）。 */
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
+  const groupCounterRef = useRef(0)
   const [modal, setModal] = useState<ModalState>(null)
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [undo, setUndo] = useState<UndoState | null>(null)
@@ -132,29 +186,99 @@ export default function App() {
   const [rawLocalFolders, setRawLocalFolders] = useState<RawModFolder[]>([])
   /** 启动器界面语言：本地模组存在多个语言 Keyed/译文时，按它挑选。 */
   const [uiLanguage, setUiLanguage] = useState('简体中文')
-  /** 开发者分组：按模组管理工作台。当前选中的模组、正在查看的模块、简介草稿、git HEAD 与本地安装版本（模拟数据）。 */
-  const [aboutDrafts, setAboutDrafts] = useState<Record<string, AboutDraft>>(() =>
-    Object.fromEntries(MODS.map((m) => [m.id, { name: m.name, description: m.description }])),
+  /** 开发者模式：在设置中启用后才显示开发者分组与「模组开发」页面。 */
+  const [developerMode, setDeveloperMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(DEVELOPER_MODE_STORAGE_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  /**
+   * 开发者分组：按模组管理工作台。
+   * - savedPackages / packageDrafts：模组包内置资料（About.xml 标题与简介、ModIcon、Preview），与创意工坊草稿分开。
+   * - localWorkspace：用户选择的本地工作区（真实读写 About/），为 null 时使用演示模组。
+   * - workshopDrafts：创意工坊多语言标题与简介草稿，按模组保存在本浏览器，不写入模组包。
+   */
+  const [savedPackages, setSavedPackages] = useState<Record<string, DevPackage>>(() =>
+    initialDemoPackages(),
   )
-  const [devModId, setDevModId] = useState('betterloading')
-  const [devModule, setDevModule] = useState<DevModuleKey>('versions')
-  const [gitHeads, setGitHeads] = useState<Record<string, string>>(() => initialGitHeads())
-  const [currentVersionIds, setCurrentVersionIds] = useState<Record<string, string>>(() =>
-    initialVersionIds(),
+  const [packageDrafts, setPackageDrafts] = useState<Record<string, DevPackage>>(() =>
+    initialDemoPackages(),
   )
+  const [localWorkspace, setLocalWorkspace] = useState<LocalWorkspace | null>(null)
+  const [workshopDrafts, setWorkshopDrafts] = useState<Record<string, WorkshopDraft>>(() => {
+    try {
+      const raw = window.localStorage.getItem(WORKSHOP_DRAFTS_STORAGE_KEY)
+      if (!raw) return {}
+      const parsed = JSON.parse(raw) as Record<string, WorkshopDraft>
+      return parsed && typeof parsed === 'object' ? parsed : {}
+    } catch {
+      return {}
+    }
+  })
+  const [devModId, setDevModId] = useState('demo:betterloading')
+  const [devModule, setDevModule] = useState<DevModuleKey>('package')
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WORKSHOP_DRAFTS_STORAGE_KEY, JSON.stringify(workshopDrafts))
+    } catch {
+      // 忽略存储配额或隐私模式导致的失败：草稿仍保留在当前页面内存中。
+    }
+  }, [workshopDrafts])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, developerMode ? '1' : '0')
+    } catch {
+      // 无法写入时退化为仅当前页面有效。
+    }
+  }, [developerMode])
 
   const install = installs.find((i) => i.id === currentInstallId) ?? installs[0]
   const currentConfig = config
   const activeCombo = combos.find((c) => c.id === activeComboId) ?? null
   const modById: Record<string, ModInfo> = Object.fromEntries(mods.map((m) => [m.id, m]))
-  const dirtyAboutIds = new Set(
-    mods
-      .filter((m) => {
-        const d = aboutDrafts[m.id]
-        return d ? d.name !== m.name || d.description !== m.description : false
+  /** 「未启用」列的当前可见分组布局：过滤掉已启用 / 未知模组，空组自动移除。 */
+  const disabledLayoutView = normalizeDisabledLayout(disabledLayout, config.enabled, mods)
+  const demoDevMods: DevMod[] = mods.map((m) => {
+    const id = `demo:${m.id}`
+    const saved = savedPackages[id] ?? { name: m.name, description: m.description }
+    return {
+      id,
+      sourceId: m.id,
+      origin: 'demo',
+      name: saved.name,
+      author: m.author,
+      version: m.version,
+      description: saved.description,
+      packageId: publishMetaFor(m.id).packageId,
+      folderName: m.importedFrom ?? m.name,
+    }
+  })
+  const localDevMods: DevMod[] = localWorkspace
+    ? localWorkspace.mods.map((w) => {
+        const saved = savedPackages[w.id] ?? { name: w.name, description: w.description }
+        return {
+          id: w.id,
+          origin: 'local',
+          name: saved.name,
+          author: w.author,
+          version: w.version,
+          description: saved.description,
+          packageId: w.packageId,
+          folderName: w.folderName,
+        }
       })
-      .map((m) => m.id),
-  )
+    : []
+  const devMods = localWorkspace ? localDevMods : demoDevMods
+  const dirtyPackageIds = new Set<string>()
+  for (const m of devMods) {
+    const saved = savedPackages[m.id] ?? { name: m.name, description: m.description }
+    const draft = packageDrafts[m.id] ?? saved
+    if (isPackageDirty(draft, saved)) dirtyPackageIds.add(m.id)
+  }
 
   // ---- 入场 / 离场动效的在场状态：离场会保留元素到与入场相同的时长后，再真正卸载 ----
   const [shownPage, setShownPage] = useState<Page>(page)
@@ -184,70 +308,164 @@ export default function App() {
   function toggleMod(modId: string) {
     const wasEnabled = config.enabled.includes(modId)
     updateCurrentConfig((c) => {
-      const enabled = c.enabled.includes(modId)
-        ? c.enabled.filter((id) => id !== modId)
-        : [...c.enabled, modId]
-      return { ...c, enabled }
+      const layout = layoutOfConfig(c)
+      const next = wasEnabled
+        ? removeModFromLayout(layout, modId)
+        : appendModToLayout(layout, modId)
+      return configWithLayout(c, next)
     })
-    // 双击或点按钮移到另一列时，放到该列底部。
+    // 双击或点按钮移到另一列时，放到该列底部；另一列已有分组保留，空组自动移除。
     if (wasEnabled) {
-      setDisabledOrder((prev) => [...prev.filter((id) => id !== modId), modId])
+      setDisabledLayout((prev) => {
+        const base = normalizeDisabledLayout(
+          prev,
+          config.enabled.filter((id) => id !== modId),
+          mods,
+        )
+        return appendModToLayout(base, modId)
+      })
     } else {
-      setDisabledOrder((prev) => prev.filter((id) => id !== modId))
+      setDisabledLayout((prev) =>
+        normalizeDisabledLayout(prev, [...config.enabled, modId], mods),
+      )
     }
   }
 
-  function moveMod(index: number, delta: -1 | 1) {
-    const target = index + delta
-    updateCurrentConfig((c) => {
-      if (target < 0 || target >= c.enabled.length) return c
-      const enabled = [...c.enabled]
-      ;[enabled[index], enabled[target]] = [enabled[target], enabled[index]]
-      return { ...c, enabled }
-    })
-  }
-
-  /** 未启用列内键盘/按钮上移下移（仅影响显示顺序，不改变游戏配置）。 */
-  function moveDisabledMod(index: number, delta: -1 | 1) {
-    const list = visibleDisabledIds(disabledOrder, config.enabled, mods)
-    const target = index + delta
-    if (target < 0 || target >= list.length) return
-    const next = [...list]
-    ;[next[index], next[target]] = [next[target], next[index]]
-    setDisabledOrder(next)
+  /** 在分组树内把某个节点（模组或分组）与同级相邻节点交换位置。 */
+  function moveLayoutNode(col: 'enabled' | 'disabled', key: string, delta: -1 | 1) {
+    if (col === 'enabled') {
+      updateCurrentConfig((c) => {
+        const layout = layoutOfConfig(c)
+        const next = moveNodeByDelta(layout, key, delta)
+        return next === layout ? c : configWithLayout(c, next)
+      })
+      return
+    }
+    const next = moveNodeByDelta(disabledLayoutView, key, delta)
+    if (next !== disabledLayoutView) setDisabledLayout(next)
   }
 
   /**
-   * 拖拽落点：把 mod 移到目标列中 beforeId 之前（beforeId 为 null 表示列底部）。
-   * 同列内为重新排序；跨列时同时完成启用 / 停用。
+   * 拖到「已启用」列：把 mod 放到锚点（模组或分组节点）之前 / 之后，成为锚点的同级兄弟；
+   * anchorKey 为 null 表示放到最外层列表底部。跨列时同时完成启用。
    */
-  function moveModTo(modId: string, target: 'enabled' | 'disabled', beforeId: string | null) {
-    // 插到自己之前等于原地不动，直接忽略，避免过滤后 indexOf 落空被追加到列底。
-    if (beforeId === modId) return
+  function moveModToEnabled(
+    modId: string,
+    anchorKey: string | null,
+    side: 'before' | 'after',
+  ) {
+    if (anchorKey === modNodeKey(modId)) return
     const wasEnabled = config.enabled.includes(modId)
-    if (target === 'enabled') {
-      const base = config.enabled.filter((id) => id !== modId)
-      const insertAt = beforeId ? base.indexOf(beforeId) : -1
-      if (insertAt >= 0) base.splice(insertAt, 0, modId)
-      else base.push(modId)
-      if (wasEnabled && base.every((id, i) => id === config.enabled[i])) return
-      updateCurrentConfig((c) => ({ ...c, enabled: base }))
-      if (!wasEnabled) setDisabledOrder((prev) => prev.filter((id) => id !== modId))
+    const layout = layoutOfConfig(config)
+    const next = anchorKey
+      ? insertModRelative(layout, modId, anchorKey, side)
+      : appendModToLayout(layout, modId)
+    if (layoutsEqual(layout, next)) return
+    updateCurrentConfig((c) => configWithLayout(c, next))
+    if (!wasEnabled) setDisabledLayout(removeModFromLayout(disabledLayoutView, modId))
+  }
+
+  /**
+   * 拖到「未启用」列：把 mod 放到锚点（模组或分组节点）之前 / 之后，成为锚点的同级兄弟；
+   * anchorKey 为 null 表示放到列底部。从「已启用」拖来时同时完成停用。
+   */
+  function moveModToDisabled(
+    modId: string,
+    anchorKey: string | null,
+    side: 'before' | 'after',
+  ) {
+    if (anchorKey === modNodeKey(modId)) return
+    const wasEnabled = config.enabled.includes(modId)
+    const layout = disabledLayoutView
+    const next = anchorKey
+      ? insertModRelative(layout, modId, anchorKey, side)
+      : appendModToLayout(layout, modId)
+    if (layoutsEqual(layout, next)) return
+    setDisabledLayout(next)
+    if (wasEnabled) {
+      updateCurrentConfig((c) =>
+        configWithLayout(c, removeModFromLayout(layoutOfConfig(c), modId)),
+      )
+    }
+  }
+
+  // ---- 分组组织（未启用 / 已启用两列通用）：创建 / 重命名 / 折叠 / 移除 ----
+
+  /** 拖到目标模组左侧中部：把被拖动的模组放到目标左侧，并与目标一起新建分组。 */
+  function handleGroupWithMod(col: 'enabled' | 'disabled', dragId: string, targetId: string) {
+    if (dragId === targetId) return
+    const wasEnabled = config.enabled.includes(dragId)
+    const groupId = `group-${Date.now().toString(36)}-${++groupCounterRef.current}`
+    if (col === 'enabled') {
+      updateCurrentConfig((c) => {
+        const layout = layoutOfConfig(c)
+        const next = groupModWithTarget(
+          layout,
+          dragId,
+          targetId,
+          groupId,
+          nextGroupName(layout, disabledLayoutView),
+        )
+        return next === layout ? c : configWithLayout(c, next)
+      })
+      if (!wasEnabled) setDisabledLayout(removeModFromLayout(disabledLayoutView, dragId))
       return
     }
-
-    const currentDisabled = visibleDisabledIds(disabledOrder, config.enabled, mods)
-    const base = currentDisabled.filter((id) => id !== modId)
-    const insertAt = beforeId ? base.indexOf(beforeId) : -1
-    if (insertAt >= 0) base.splice(insertAt, 0, modId)
-    else base.push(modId)
-    const unchanged =
-      !wasEnabled && base.length === currentDisabled.length && base.every((id, i) => id === currentDisabled[i])
-    if (unchanged) return
-    setDisabledOrder(base)
+    const layout = disabledLayoutView
+    const next = groupModWithTarget(
+      layout,
+      dragId,
+      targetId,
+      groupId,
+      nextGroupName(layoutOfConfig(config), layout),
+    )
+    if (next !== layout) setDisabledLayout(next)
     if (wasEnabled) {
-      updateCurrentConfig((c) => ({ ...c, enabled: c.enabled.filter((id) => id !== modId) }))
+      updateCurrentConfig((c) =>
+        configWithLayout(c, removeModFromLayout(layoutOfConfig(c), dragId)),
+      )
     }
+  }
+
+  function handleGroupRename(col: 'enabled' | 'disabled', groupId: string, name: string) {
+    if (col === 'enabled') {
+      updateCurrentConfig((c) => {
+        const layout = layoutOfConfig(c)
+        const next = renameGroupInLayout(layout, groupId, name)
+        return next === layout ? c : configWithLayout(c, next)
+      })
+      return
+    }
+    const next = renameGroupInLayout(disabledLayoutView, groupId, name)
+    if (next !== disabledLayoutView) setDisabledLayout(next)
+  }
+
+  function handleGroupToggleCollapsed(groupId: string) {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(groupId)) next.delete(groupId)
+      else next.add(groupId)
+      return next
+    })
+  }
+
+  function handleGroupRemove(col: 'enabled' | 'disabled', groupId: string) {
+    if (col === 'enabled') {
+      updateCurrentConfig((c) => {
+        const layout = layoutOfConfig(c)
+        const next = removeGroupFromLayout(layout, groupId)
+        return next === layout ? c : configWithLayout(c, next)
+      })
+    } else {
+      const next = removeGroupFromLayout(disabledLayoutView, groupId)
+      if (next !== disabledLayoutView) setDisabledLayout(next)
+    }
+    setCollapsedGroups((prev) => {
+      if (!prev.has(groupId)) return prev
+      const next = new Set(prev)
+      next.delete(groupId)
+      return next
+    })
   }
 
   function updateSetting(key: string, value: string) {
@@ -274,11 +492,14 @@ export default function App() {
       for (const s of m.settings) defaults[settingKey(m.id, s.key)] = s.defaultValue
     }
     updateCurrentConfig((c) => {
-      const enabled = [...c.enabled]
+      let layout = layoutOfConfig(c)
+      const enabled = new Set(c.enabled)
       for (const m of orderedNewMods) {
-        if (!enabled.includes(m.id)) enabled.push(m.id)
+        if (enabled.has(m.id)) continue
+        enabled.add(m.id)
+        layout = appendModToLayout(layout, m.id)
       }
-      return { enabled, settings: { ...defaults, ...c.settings } }
+      return { ...configWithLayout(c, layout), settings: { ...defaults, ...c.settings } }
     })
     setModal(null)
     const settingCount = newMods.reduce((n, m) => n + m.settings.length, 0)
@@ -388,74 +609,108 @@ export default function App() {
   function handleUndo() {
     if (!undo) return
     const u = undo
-    if (u.kind === 'combo') {
-      setConfig(cloneConfig(u.config))
-      setActiveComboId(u.activeComboId)
-      setDirty(u.dirty)
-      setUndo(null)
-      setFeedback({ message: '已撤销，恢复切换前的配置', canUndo: false })
-      return
-    }
-    if (u.kind === 'git') {
-      setGitHeads((prev) => ({ ...prev, [u.modId]: u.headId }))
-      setUndo(null)
-      setFeedback({ message: '已撤销，git HEAD 已恢复为切换前的提交', canUndo: false })
-      return
-    }
-    setCurrentVersionIds((prev) => ({ ...prev, [u.modId]: u.versionId }))
-    setMods((prev) =>
-      prev.map((m) => (m.id === u.modId ? { ...m, version: u.prevModVersion } : m)),
-    )
+    setConfig(cloneConfig(u.config))
+    setActiveComboId(u.activeComboId)
+    setDirty(u.dirty)
     setUndo(null)
-    setFeedback({ message: '已撤销，已恢复回滚前的本地版本', canUndo: false })
+    setFeedback({ message: '已撤销，恢复切换前的配置', canUndo: false })
   }
 
-  // ---- 开发者分组：简介草稿、git 切换、版本回滚（全部为模拟数据） ----
-  function handleAboutDraftChange(modId: string, draft: AboutDraft) {
-    setAboutDrafts((prev) => ({ ...prev, [modId]: draft }))
+  // ---- 开发者分组：模组包资料（About/）、本地工作区、创意工坊草稿 ----
+  function handlePackageDraftChange(modId: string, draft: DevPackage) {
+    setPackageDrafts((prev) => ({ ...prev, [modId]: draft }))
   }
 
-  function handleAboutSave(modId: string, draft: AboutDraft) {
-    setAboutDrafts((prev) => ({ ...prev, [modId]: draft }))
-    setMods((prev) =>
-      prev.map((m) =>
-        m.id === modId ? { ...m, name: draft.name, description: draft.description } : m,
-      ),
-    )
+  async function handlePickLocalWorkspace() {
+    const workspace = await pickLocalWorkspace()
+    if (!workspace) return
+    const savedNext: Record<string, DevPackage> = {}
+    const draftsNext: Record<string, DevPackage> = {}
+    for (const mod of workspace.mods) {
+      const pkg = packageFromLocalMod(mod)
+      savedNext[mod.id] = pkg
+      draftsNext[mod.id] = { ...pkg }
+    }
+    setLocalWorkspace(workspace)
+    setSavedPackages((prev) => ({ ...prev, ...savedNext }))
+    setPackageDrafts((prev) => ({ ...prev, ...draftsNext }))
+    setDevModId(workspace.mods[0].id)
+    setDevModule('package')
     setUndo(null)
-    setFeedback({ message: `已保存「${draft.name}」的简介（模拟）`, canUndo: false })
-  }
-
-  function handleGitSwitch(modId: string, commitId: string) {
-    const prevHead = gitHeads[modId]
-    if (!prevHead || prevHead === commitId) return
-    const commits = GIT_COMMITS[modId] ?? []
-    const target = commits.find((c) => c.id === commitId)
-    const modName = mods.find((m) => m.id === modId)?.name ?? modId
-    setGitHeads((prev) => ({ ...prev, [modId]: commitId }))
-    setUndo({ kind: 'git', modId, headId: prevHead })
     setFeedback({
-      message: `已将「${modName}」的 git HEAD 切换到 ${target?.hash ?? commitId}（模拟）`,
-      canUndo: true,
+      message: `已打开本地模组工作区「${workspace.folderName}」：读取到 ${workspace.mods.length} 个模组`,
+      canUndo: false,
     })
   }
 
-  function handleRollback(modId: string, versionId: string) {
-    const prevId = currentVersionIds[modId]
-    if (!prevId || prevId === versionId) return
-    const records = MOD_VERSION_HISTORY[modId] ?? []
-    const target = records.find((r) => r.id === versionId)
-    if (!target) return
-    const modName = mods.find((m) => m.id === modId)?.name ?? modId
-    const prevModVersion = mods.find((m) => m.id === modId)?.version ?? target.version
-    setCurrentVersionIds((prev) => ({ ...prev, [modId]: versionId }))
-    setMods((prev) =>
-      prev.map((m) => (m.id === modId ? { ...m, version: target.version } : m)),
-    )
-    setUndo({ kind: 'rollback', modId, versionId: prevId, prevModVersion })
+  function handleLeaveLocalWorkspace() {
+    if (localWorkspace) revokeWorkspaceUrls(localWorkspace)
+    setLocalWorkspace(null)
+    setDevModId('demo:betterloading')
+    setDevModule('package')
+    setUndo(null)
     setFeedback({
-      message: `已将「${modName}」回滚到 v${target.version}（模拟）`,
-      canUndo: true,
+      message: '已返回演示工作区（模拟数据，不读写真实文件）',
+      canUndo: false,
+    })
+  }
+
+  async function handleSavePackage(modId: string, draft: DevPackage) {
+    if (localWorkspace) {
+      const target = localWorkspace.mods.find((m) => m.id === modId)
+      if (!target) throw new Error('找不到对应的本地模组记录，请重新选择工作区。')
+      const result = await writeLocalPackage(target, draft)
+      setLocalWorkspace({
+        ...localWorkspace,
+        mods: localWorkspace.mods.map((m) => (m.id === modId ? applyLocalWrite(m, result) : m)),
+      })
+      setSavedPackages((prev) => ({ ...prev, [modId]: result.pkg }))
+      setPackageDrafts((prev) => ({ ...prev, [modId]: result.pkg }))
+      setUndo(null)
+      setFeedback({
+        message: `已写入「${result.pkg.name}」的模组包资料${
+          result.files.length > 0 ? `：${result.files.join('、')}` : '（无文件变化）'
+        }`,
+        canUndo: false,
+      })
+      return
+    }
+    const pkg: DevPackage = {
+      name: draft.name.trim(),
+      description: draft.description.trim(),
+      icon: settleDevImage(draft.icon),
+      cover: settleDevImage(draft.cover),
+    }
+    const sourceId = modId.startsWith('demo:') ? modId.slice('demo:'.length) : ''
+    setSavedPackages((prev) => ({ ...prev, [modId]: pkg }))
+    setPackageDrafts((prev) => ({ ...prev, [modId]: pkg }))
+    if (sourceId) {
+      setMods((prev) =>
+        prev.map((m) =>
+          m.id === sourceId ? { ...m, name: pkg.name, description: pkg.description } : m,
+        ),
+      )
+    }
+    setUndo(null)
+    setFeedback({
+      message: `已保存「${pkg.name}」的模组资料（演示工作区，仅保存在当前页面）`,
+      canUndo: false,
+    })
+  }
+
+  function handleWorkshopDraftChange(modId: string, draft: WorkshopDraft) {
+    setWorkshopDrafts((prev) => ({ ...prev, [modId]: draft }))
+  }
+
+  /** 切换开发者模式：关闭后立即隐藏「开发者」分组，并阻止进入「模组开发」页。 */
+  function handleDeveloperModeChange(enabled: boolean) {
+    setDeveloperMode(enabled)
+    if (!enabled && page === 'dev') setPage('launch')
+    setFeedback({
+      message: enabled
+        ? '已启用开发者模式：侧栏显示「开发者」分组'
+        : '已关闭开发者模式：侧栏隐藏「开发者」分组',
+      canUndo: false,
     })
   }
 
@@ -600,16 +855,20 @@ export default function App() {
         { id: 'settings', label: '设置' },
       ],
     },
-    {
-      label: '开发者',
-      items: [
-        {
-          id: 'dev',
-          label: '模组开发',
-          hint: dirtyAboutIds.size > 0 ? `${dirtyAboutIds.size} 未保存` : undefined,
-        },
-      ],
-    },
+    ...(developerMode
+      ? [
+          {
+            label: '开发者',
+            items: [
+              {
+                id: 'dev' as Page,
+                label: '模组开发',
+                hint: dirtyPackageIds.size > 0 ? `${dirtyPackageIds.size} 未保存` : undefined,
+              },
+            ],
+          },
+        ]
+      : []),
   ]
 
   return (
@@ -796,12 +1055,18 @@ export default function App() {
               mods={mods}
               combos={combos}
               activeComboId={activeComboId}
-              disabledOrder={disabledOrder}
+              disabledLayout={disabledLayoutView}
+              layout={layoutOfConfig(currentConfig)}
+              collapsedGroups={collapsedGroups}
               refreshing={refreshingMods}
               onToggle={toggleMod}
-              onMove={moveMod}
-              onMoveDisabled={moveDisabledMod}
-              onMoveTo={moveModTo}
+              onMoveNode={moveLayoutNode}
+              onMoveToEnabled={moveModToEnabled}
+              onMoveToDisabled={moveModToDisabled}
+              onGroupWithMod={handleGroupWithMod}
+              onGroupRename={handleGroupRename}
+              onGroupToggleCollapsed={handleGroupToggleCollapsed}
+              onGroupRemove={handleGroupRemove}
               onSetting={updateSetting}
               onSaveClick={() => setModal({ type: 'save' })}
               onOpenImport={() => setModal({ type: 'import' })}
@@ -815,27 +1080,32 @@ export default function App() {
               install={install}
               language={uiLanguage}
               onLanguageChange={handleUiLanguageChange}
+              developerMode={developerMode}
+              onDeveloperModeChange={handleDeveloperModeChange}
               onOpenPath={() => {
                 setScanInfo('')
                 setModal({ type: 'path' })
               }}
             />
           )}
-          {shownPage === 'dev' && (
+          {developerMode && shownPage === 'dev' && (
             <DeveloperWorkspace
-              mods={mods}
+              mods={devMods}
+              workspaceKind={localWorkspace ? 'local' : 'demo'}
+              workspaceFolderName={localWorkspace?.folderName}
+              onPickLocalWorkspace={handlePickLocalWorkspace}
+              onLeaveLocalWorkspace={handleLeaveLocalWorkspace}
               config={currentConfig}
-              drafts={aboutDrafts}
-              currentVersionIds={currentVersionIds}
-              gitHeads={gitHeads}
+              savedPackages={savedPackages}
+              packageDrafts={packageDrafts}
+              onPackageDraftChange={handlePackageDraftChange}
+              onSavePackage={handleSavePackage}
+              workshopDrafts={workshopDrafts}
+              onWorkshopDraftChange={handleWorkshopDraftChange}
               selectedModId={devModId}
               onSelectMod={setDevModId}
               module={devModule}
               onSelectModule={setDevModule}
-              onDraftChange={handleAboutDraftChange}
-              onSaveAbout={handleAboutSave}
-              onGitSwitch={handleGitSwitch}
-              onRollback={handleRollback}
               onGoMods={() => setPage('mods')}
             />
           )}
@@ -1026,6 +1296,7 @@ function CombosPage({
 }
 
 type ModColumn = 'enabled' | 'disabled'
+type DropZone = 'before' | 'after' | 'group'
 
 function ModsPage({
   config,
@@ -1033,12 +1304,18 @@ function ModsPage({
   mods,
   combos,
   activeComboId,
-  disabledOrder,
+  disabledLayout,
+  layout,
+  collapsedGroups,
   refreshing,
   onToggle,
-  onMove,
-  onMoveDisabled,
-  onMoveTo,
+  onMoveNode,
+  onMoveToEnabled,
+  onMoveToDisabled,
+  onGroupWithMod,
+  onGroupRename,
+  onGroupToggleCollapsed,
+  onGroupRemove,
   onSetting,
   onSaveClick,
   onOpenImport,
@@ -1051,12 +1328,26 @@ function ModsPage({
   mods: ModInfo[]
   combos: Combo[]
   activeComboId: string | null
-  disabledOrder: string[]
+  disabledLayout: ModLayoutNode[]
+  layout: ModLayoutNode[]
+  collapsedGroups: ReadonlySet<string>
   refreshing: boolean
   onToggle: (id: string) => void
-  onMove: (index: number, delta: -1 | 1) => void
-  onMoveDisabled: (index: number, delta: -1 | 1) => void
-  onMoveTo: (id: string, target: ModColumn, beforeId: string | null) => void
+  onMoveNode: (col: ModColumn, key: string, delta: -1 | 1) => void
+  onMoveToEnabled: (
+    id: string,
+    anchorKey: string | null,
+    side: 'before' | 'after',
+  ) => void
+  onMoveToDisabled: (
+    id: string,
+    anchorKey: string | null,
+    side: 'before' | 'after',
+  ) => void
+  onGroupWithMod: (col: ModColumn, dragId: string, targetId: string) => void
+  onGroupRename: (col: ModColumn, groupId: string, name: string) => void
+  onGroupToggleCollapsed: (groupId: string) => void
+  onGroupRemove: (col: ModColumn, groupId: string) => void
   onSetting: (key: string, value: string) => void
   onSaveClick: () => void
   onOpenImport: () => void
@@ -1065,10 +1356,15 @@ function ModsPage({
   onGoCombos: () => void
 }) {
   const byId = Object.fromEntries(mods.map((m) => [m.id, m]))
-  const enabledIds = config.enabled.filter((id) => byId[id])
-  const disabledIds = visibleDisabledIds(disabledOrder, config.enabled, mods)
+  const enabledIds = flattenLayout(layout).filter((id) => byId[id])
+  const disabledIds = flattenLayout(disabledLayout).filter((id) => byId[id])
+  const enabledOrderIndex = new Map(enabledIds.map((id, index) => [id, index]))
   const [drag, setDrag] = useState<{ id: string; from: ModColumn } | null>(null)
-  const [drop, setDrop] = useState<{ col: ModColumn; beforeId: string | null } | null>(null)
+  const [drop, setDrop] = useState<{
+    col: ModColumn
+    key: string | null
+    side: DropZone
+  } | null>(null)
   const [comboMenuOpen, setComboMenuOpen] = useState(false)
   const comboMenuPresence = usePresence(comboMenuOpen, MOTION.dur3)
   const comboMenuRef = useRef<HTMLDivElement>(null)
@@ -1207,18 +1503,45 @@ function ModsPage({
     setDrop(null)
   }
 
-  function handleRowDragOver(e: ReactDragEvent<HTMLLIElement>, col: ModColumn, index: number) {
+  /** 拖到分组标题上：按指针在节点上半或下半决定放在该分组之前或之后。 */
+  function handleGroupHeadDragOver(e: ReactDragEvent<HTMLElement>, col: ModColumn, key: string) {
     if (!drag) return
     e.preventDefault()
     e.stopPropagation()
     e.dataTransfer.dropEffect = 'move'
     autoScrollColumn(e)
     const rect = e.currentTarget.getBoundingClientRect()
-    const list = col === 'enabled' ? enabledIds : disabledIds
-    const beforeId =
-      e.clientY < rect.top + rect.height / 2 ? (list[index] ?? null) : (list[index + 1] ?? null)
+    const side: DropZone = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
     setDrop((prev) =>
-      prev && prev.col === col && prev.beforeId === beforeId ? prev : { col, beforeId },
+      prev && prev.col === col && prev.key === key && prev.side === side
+        ? prev
+        : { col, key, side },
+    )
+  }
+
+  /**
+   * 拖到模组卡片上：两列都把指针落在卡片「左侧中部」识别为「新建分组」，
+   * 其他位置（卡片上 / 下区域、右侧）照常按上下排序。
+   */
+  function handleModRowDragOver(e: ReactDragEvent<HTMLLIElement>, col: ModColumn, key: string) {
+    if (!drag) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer.dropEffect = 'move'
+    autoScrollColumn(e)
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = e.clientX - rect.left
+    const y = e.clientY - rect.top
+    const groupZone =
+      key !== modNodeKey(drag.id) &&
+      x <= rect.width * 0.36 &&
+      y >= rect.height * 0.22 &&
+      y <= rect.height * 0.78
+    const side: DropZone = groupZone ? 'group' : y < rect.height / 2 ? 'before' : 'after'
+    setDrop((prev) =>
+      prev && prev.col === col && prev.key === key && prev.side === side
+        ? prev
+        : { col, key, side },
     )
   }
 
@@ -1229,34 +1552,36 @@ function ModsPage({
     e.dataTransfer.dropEffect = 'move'
     autoScrollColumn(e)
     setDrop((prev) =>
-      prev && prev.col === col && prev.beforeId === null ? prev : { col, beforeId: null },
+      prev && prev.col === col && prev.key === null && prev.side === 'before'
+        ? prev
+        : { col, key: null, side: 'before' },
     )
   }
 
-  /** 计算把 dragId 插到 beforeId 之前后的顺序；beforeId === dragId 表示原地不动。 */
-  function resolveDropOrder(list: string[], dragId: string, beforeId: string | null): string[] {
-    if (beforeId === dragId) return list
-    const base = list.filter((id) => id !== dragId)
-    const insertAt = beforeId ? base.indexOf(beforeId) : -1
-    if (insertAt >= 0) base.splice(insertAt, 0, dragId)
-    else base.push(dragId)
-    return base
-  }
-
-  /** 同列放下且最终顺序与当前完全一致时，视为放回原位（无操作）。 */
-  function isDropNoop(col: ModColumn, beforeId: string | null): boolean {
+  /** 同列放下且最终结果与当前完全一致时，视为放回原位（无操作）。 */
+  function isDropNoop(col: ModColumn, key: string | null, side: DropZone): boolean {
     if (!drag || drag.from !== col) return false
-    const list = col === 'enabled' ? enabledIds : disabledIds
-    const next = resolveDropOrder(list, drag.id, beforeId)
-    return next.length === list.length && next.every((id, i) => id === list[i])
+    if (side === 'group') return !key || key === modNodeKey(drag.id)
+    if (key === modNodeKey(drag.id)) return true
+    const current = col === 'enabled' ? layout : disabledLayout
+    const next = key
+      ? insertModRelative(current, drag.id, key, side)
+      : appendModToLayout(current, drag.id)
+    return layoutsEqual(current, next)
   }
 
   function commitDrop(col: ModColumn) {
     if (!drag) return
-    const beforeId = drop && drop.col === col ? drop.beforeId : null
+    const target = drop && drop.col === col ? drop : { key: null, side: 'before' as const }
     // 放回原位：不改配置、不标记未保存，也不清空撤销记录。
-    if (!isDropNoop(col, beforeId)) {
-      onMoveTo(drag.id, col, beforeId)
+    if (!isDropNoop(col, target.key, target.side)) {
+      if (target.side === 'group' && target.key) {
+        onGroupWithMod(col, drag.id, target.key.slice('mod:'.length))
+      } else if (col === 'enabled') {
+        onMoveToEnabled(drag.id, target.key, target.side === 'after' ? 'after' : 'before')
+      } else {
+        onMoveToDisabled(drag.id, target.key, target.side === 'after' ? 'after' : 'before')
+      }
     }
     setDrag(null)
     setDrop(null)
@@ -1280,18 +1605,23 @@ function ModsPage({
     onToggle(id)
   }
 
-  function renderRow(id: string, col: ModColumn, index: number) {
+  function renderRow(id: string, col: ModColumn, siblingIndex: number, siblingCount: number) {
     const mod = byId[id]
     if (!mod) return null
     const isEnabled = col === 'enabled'
-    const list = isEnabled ? enabledIds : disabledIds
     const isDragging = drag?.id === id
-    const dropBefore =
+    const dropKey = modNodeKey(id)
+    const activeDrop =
       drag &&
       drop &&
       drop.col === col &&
-      drop.beforeId === id &&
-      !isDropNoop(drop.col, drop.beforeId)
+      drop.key === dropKey &&
+      !isDropNoop(col, drop.key, drop.side)
+        ? drop
+        : null
+    const dropBefore = activeDrop?.side === 'before'
+    const dropAfter = activeDrop?.side === 'after'
+    const dropGroup = activeDrop?.side === 'group'
     // 说明文本包含简介与无设置项时的说明，统一按同一段计算 2 行上限（回车也计入行数）。
     const descriptionText =
       mod.settings.length === 0
@@ -1299,25 +1629,28 @@ function ModsPage({
             .filter(Boolean)
             .join('\n')
         : mod.description
+    const order = isEnabled ? (enabledOrderIndex.get(id) ?? siblingIndex) + 1 : siblingIndex + 1
     return (
       <li
         key={id}
-        className={`mod-row ${isEnabled ? '' : 'mod-row-off'} ${isDragging ? 'is-dragging' : ''} ${
-          dropBefore ? 'drop-before' : ''
+        className={`mod-row ${isEnabled ? '' : 'mod-row-off'} ${
+          isDragging ? 'is-dragging' : ''
+        } ${dropBefore ? 'drop-before' : ''} ${dropAfter ? 'drop-after' : ''} ${
+          dropGroup ? 'drop-group' : ''
         }`}
         draggable
-        aria-posinset={index + 1}
-        aria-setsize={list.length}
+        aria-posinset={siblingIndex + 1}
+        aria-setsize={siblingCount}
         onDragStart={(e) => handleDragStart(e, id, col)}
         onDragEnd={handleDragEnd}
         onDoubleClick={(e) => handleDoubleClick(e, id)}
-        onDragOver={(e) => handleRowDragOver(e, col, index)}
+        onDragOver={(e) => handleModRowDragOver(e, col, dropKey)}
         onDrop={(e) => handleDrop(e, col)}
       >
         {/* 仅「已启用」列显示行内前导序号（加载顺序）；「未启用」列顺序不参与加载，隐藏数字以免误导。 */}
         {isEnabled && (
           <div className="mod-order" aria-hidden="true">
-            {index + 1}
+            {order}
           </div>
         )}
         <div className="mod-body">
@@ -1381,10 +1714,10 @@ function ModsPage({
             scheduleHideHoverTip={scheduleHideHoverTip}
             hideHoverTip={hideHoverTip}
             isEnabled={isEnabled}
-            canMoveUp={index > 0}
-            canMoveDown={index < list.length - 1}
-            onMoveUp={() => (isEnabled ? onMove(index, -1) : onMoveDisabled(index, -1))}
-            onMoveDown={() => (isEnabled ? onMove(index, 1) : onMoveDisabled(index, 1))}
+            canMoveUp={siblingIndex > 0}
+            canMoveDown={siblingIndex < siblingCount - 1}
+            onMoveUp={() => onMoveNode(col, dropKey, -1)}
+            onMoveDown={() => onMoveNode(col, dropKey, 1)}
             onToggle={() => onToggle(id)}
           />
         </div>
@@ -1392,9 +1725,131 @@ function ModsPage({
     )
   }
 
+  type ModGroupNode = Extract<ModLayoutNode, { kind: 'group' }>
+
+  function renderGroup(
+    group: ModGroupNode,
+    col: ModColumn,
+    siblingIndex: number,
+    siblingCount: number,
+  ) {
+    const key = groupNodeKey(group.id)
+    const collapsed = collapsedGroups.has(group.id)
+    const childIds = flattenLayout(group.children)
+    let orderText = ''
+    if (col === 'enabled') {
+      const childOrders = childIds
+        .map((id) => enabledOrderIndex.get(id))
+        .filter((value): value is number => value !== undefined)
+      const startOrder = childOrders.length > 0 ? Math.min(...childOrders) + 1 : null
+      const endOrder = childOrders.length > 0 ? Math.max(...childOrders) + 1 : null
+      orderText =
+        startOrder === null
+          ? ''
+          : endOrder !== null && endOrder !== startOrder
+            ? `顺序 ${startOrder}–${endOrder}`
+            : `顺序 ${startOrder}`
+    }
+    const activeDrop =
+      drag &&
+      drop &&
+      drop.col === col &&
+      drop.key === key &&
+      !isDropNoop(col, drop.key, drop.side)
+        ? drop
+        : null
+    const dropClass =
+      activeDrop?.side === 'before' ? ' drop-before' : activeDrop?.side === 'after' ? ' drop-after' : ''
+    return (
+      <li key={key} className={`mod-group${collapsed ? ' is-collapsed' : ''}${dropClass}`}>
+        <div
+          className="mod-group-head"
+          onDragOver={(e) => handleGroupHeadDragOver(e, col, key)}
+          onDrop={(e) => handleDrop(e, col)}
+        >
+          <button
+            type="button"
+            className="btn btn-small mod-group-toggle"
+            aria-expanded={!collapsed}
+            aria-label={`${collapsed ? '展开' : '折叠'}分组 ${group.name || '未命名分组'}`}
+            title={collapsed ? '展开分组' : '折叠分组'}
+            onClick={() => onGroupToggleCollapsed(group.id)}
+          >
+            {collapsed ? '▸' : '▾'}
+          </button>
+          <input
+            className="mod-group-name"
+            value={group.name}
+            spellCheck={false}
+            aria-label="分组名称"
+            placeholder="未命名分组"
+            onChange={(e) => onGroupRename(col, group.id, e.target.value)}
+          />
+          <span
+            className="muted small mod-group-meta"
+            title={`${childIds.length} 个模组${orderText ? ` · ${orderText}` : ''}`}
+          >
+            {childIds.length} 个模组
+            {orderText && <span className="mod-group-order"> · {orderText}</span>}
+          </span>
+          <div className="mod-group-actions">
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={siblingIndex === 0}
+              aria-label={`上移分组 ${group.name || '未命名分组'}`}
+              title="上移分组"
+              onClick={() => onMoveNode(col, key, -1)}
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={siblingIndex === siblingCount - 1}
+              aria-label={`下移分组 ${group.name || '未命名分组'}`}
+              title="下移分组"
+              onClick={() => onMoveNode(col, key, 1)}
+            >
+              ↓
+            </button>
+            <button
+              type="button"
+              className="btn btn-small"
+              aria-label={`移除分组 ${group.name || '未命名分组'}`}
+              title="移除分组（子项保留在原位置）"
+              onClick={() => onGroupRemove(col, group.id)}
+            >
+              移除组
+            </button>
+          </div>
+        </div>
+        {!collapsed && (
+          <ul className="mod-list mod-group-children">
+            {group.children.map((child, index) =>
+              child.kind === 'mod'
+                ? renderRow(child.id, col, index, group.children.length)
+                : renderGroup(child, col, index, group.children.length),
+            )}
+          </ul>
+        )}
+      </li>
+    )
+  }
+
+  function renderNodes(nodes: ModLayoutNode[], col: ModColumn) {
+    return nodes.map((node, index) =>
+      node.kind === 'mod'
+        ? renderRow(node.id, col, index, nodes.length)
+        : renderGroup(node, col, index, nodes.length),
+    )
+  }
+
   const columnClass = (col: ModColumn) =>
     `panel mods-column${
-      drag && drop?.col === col && !isDropNoop(drop.col, drop.beforeId) ? ' is-drop-target' : ''
+      drag && drop?.col === col && !isDropNoop(drop.col, drop.key, drop.side)
+        ? ' is-drop-target'
+        : ''
     }`
 
   return (
@@ -1407,7 +1862,7 @@ function ModsPage({
               <span className="muted small mods-column-count">{disabledIds.length} 个模组</span>
             </div>
             <p className="muted small mods-column-hint">
-              双击移到「已启用」列底部；拖动卡片调整位置，或直接拖到另一列。
+              双击移到「已启用」列底部；拖动卡片到另一张模组卡片的左侧中部可新建分组，其他位置照常排序。
             </p>
           </div>
           <div
@@ -1419,13 +1874,13 @@ function ModsPage({
               <p className="muted mods-column-empty">已安装的模组都已启用。</p>
             )}
             <ul className="mod-list">
-              {disabledIds.map((id, index) => renderRow(id, 'disabled', index))}
+              {renderNodes(disabledLayout, 'disabled')}
               {drag && (
                 <li
                   className={`mod-drop-tail${
                     drop?.col === 'disabled' &&
-                    drop.beforeId === null &&
-                    !isDropNoop('disabled', null)
+                    drop.key === null &&
+                    !isDropNoop('disabled', drop.key, drop.side)
                       ? ' is-over'
                       : ''
                   }`}
@@ -1446,7 +1901,7 @@ function ModsPage({
               <span className="muted small mods-column-count">{enabledIds.length} 个模组</span>
             </div>
             <p className="muted small mods-column-hint">
-              双击移到「未启用」列底部；拖动卡片调整加载顺序，或直接拖到另一列。
+              双击移到「未启用」列底部；拖动卡片到另一张模组卡片的左侧中部可新建分组，其他位置照常排序。
             </p>
           </div>
           <div
@@ -1458,13 +1913,13 @@ function ModsPage({
               <p className="muted mods-column-empty">还没有启用任何模组。可双击左侧的模组启用。</p>
             )}
             <ul className="mod-list">
-              {enabledIds.map((id, index) => renderRow(id, 'enabled', index))}
+              {renderNodes(layout, 'enabled')}
               {drag && (
                 <li
                   className={`mod-drop-tail${
                     drop?.col === 'enabled' &&
-                    drop.beforeId === null &&
-                    !isDropNoop('enabled', null)
+                    drop.key === null &&
+                    !isDropNoop('enabled', drop.key, drop.side)
                       ? ' is-over'
                       : ''
                   }`}
@@ -2334,11 +2789,15 @@ function SettingsPage({
   install,
   language,
   onLanguageChange,
+  developerMode,
+  onDeveloperModeChange,
   onOpenPath,
 }: {
   install: Install
   language: string
   onLanguageChange: (language: string) => void
+  developerMode: boolean
+  onDeveloperModeChange: (enabled: boolean) => void
   onOpenPath: () => void
 }) {
   const [minimizeOnClose, setMinimizeOnClose] = useState(true)
@@ -2347,7 +2806,9 @@ function SettingsPage({
     <div className="stack">
       <section className="panel">
         <h2>客户端设置</h2>
-        <p className="muted">原型中的设置项只保存在当前页面状态里，刷新后恢复默认。</p>
+        <p className="muted">
+          原型中的设置项通常只保存在当前页面状态里，刷新后恢复默认；开发者模式例外，会保存在本浏览器。
+        </p>
         <div className="settings-list">
           <div className="settings-row">
             <span>
@@ -2395,6 +2856,15 @@ function SettingsPage({
               <span className="muted small settings-desc">启动客户端时检查新版本。</span>
             </span>
             <CheckToggle checked={checkUpdates} onChange={setCheckUpdates} />
+          </label>
+          <label className="settings-row">
+            <span>
+              <strong>开发者模式</strong>
+              <span className="muted small settings-desc">
+                启用后侧栏显示「开发者」分组，可使用「模组开发」工作台；关闭后隐藏该分组。此设置保存在本浏览器。
+              </span>
+            </span>
+            <CheckToggle checked={developerMode} onChange={onDeveloperModeChange} />
           </label>
         </div>
       </section>

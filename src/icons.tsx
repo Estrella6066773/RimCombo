@@ -205,11 +205,25 @@ export function ModIcon({
   modId,
   name,
   size = 36,
+  src,
 }: {
   modId: string
   name?: string
   size?: number
+  /** 工作区设置了自定义图标（About/ModIcon.png 或内存预览）时显示图片。 */
+  src?: string
 }) {
+  if (src) {
+    return (
+      <span
+        className="mod-icon mod-icon-custom"
+        style={{ width: size, height: size }}
+        aria-hidden="true"
+      >
+        <img src={src} alt="" />
+      </span>
+    )
+  }
   const icon = MOD_ICONS[modId]
   if (!icon) {
     const label = (name ?? modId).trim().slice(0, 1).toUpperCase() || '?'

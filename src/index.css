@@ -1442,6 +1442,17 @@ button {
   font-weight: 700;
 }
 
+.mod-icon-custom {
+  background: var(--surface-inset);
+}
+
+.mod-icon-custom img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .chip-static .mod-icon {
   border-radius: 0;
   box-shadow: none;
@@ -1551,8 +1562,10 @@ button {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  /* 右侧预留 10px 滚动条槽：右内边距取 2px，使卡片左右视觉留白同为 12px。 */
-  padding: 2px 2px 8px 12px;
+  /* 右侧预留 10px 滚动条槽：右内边距取 2px，使卡片左右视觉留白同为 12px。
+     左侧多留 12px（用负外边距抵消，不改变卡片位置），用于容纳卡片边框外的竖排新建分组提示。 */
+  margin-left: -12px;
+  padding: 2px 2px 8px 24px;
   scrollbar-gutter: stable;
 }
 
@@ -1642,6 +1655,7 @@ button {
 
 .mod-row {
   position: relative;
+  isolation: isolate;
   display: flex;
   gap: 6px;
   align-items: flex-start;
@@ -1672,6 +1686,165 @@ button {
 
 .mod-row.drop-before {
   box-shadow: inset 0 2px 0 var(--accent-ink);
+}
+
+.mod-row.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent-ink);
+}
+
+/* 卡片左侧中部：松开后与目标模组一起新建分组。
+   选中目标卡片时卡片本身显示边框高亮，内部光晕从中心向四周柔和发散；
+   「＋ 新建分组」竖排提示固定在边框外侧，不压住卡片与边框。 */
+.mod-row.drop-group {
+  background-color: rgba(227, 196, 127, 0.08);
+  box-shadow:
+    0 0 0 2px var(--accent-hover),
+    0 0 14px rgba(241, 221, 176, 0.32);
+}
+
+.mod-row.drop-group::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8%;
+  width: 44%;
+  height: 84%;
+  z-index: -1;
+  background-image: radial-gradient(
+    ellipse at center,
+    rgba(241, 221, 176, 0.44) 0%,
+    rgba(241, 221, 176, 0.22) 36%,
+    rgba(241, 221, 176, 0.08) 58%,
+    rgba(241, 221, 176, 0) 76%
+  );
+  pointer-events: none;
+}
+
+.mod-row.drop-group::after {
+  content: '＋ 新建分组';
+  position: absolute;
+  left: -22px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  padding: 8px 4px;
+  border-radius: 2px;
+  background: var(--accent-hover);
+  color: #1c1a12;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  letter-spacing: 0.5px;
+  pointer-events: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+/* 分组：嵌套渲染、可折叠、可移除；只改变组织方式，不改变平铺加载顺序 */
+.mod-group {
+  list-style: none;
+  margin: 4px 0;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent-hover);
+  border-radius: var(--radius-sm);
+  background: rgba(21, 25, 29, 0.35);
+  container-type: inline-size;
+}
+
+.mod-group.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent-ink);
+}
+
+.mod-group.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent-ink);
+}
+
+.mod-group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* 分组标题条始终单行：各控件按可用宽度压缩，不换行占两行。 */
+  flex-wrap: nowrap;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--surface-soft);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+.mod-group.is-collapsed > .mod-group-head {
+  border-radius: var(--radius-sm);
+}
+
+.mod-group:not(.is-collapsed) > .mod-group-head {
+  border-bottom: 1px solid var(--line);
+}
+
+.mod-group-toggle {
+  flex: 0 0 auto;
+  min-width: 26px;
+  padding: 2px 4px;
+}
+
+.mod-group-name {
+  flex: 1 1 0;
+  min-width: 40px;
+  max-width: 220px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.mod-group-name:hover {
+  border-color: var(--line-strong);
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.mod-group-name:focus {
+  outline: none;
+  border-color: var(--accent-hover);
+  background: rgba(0, 0, 0, 0.24);
+}
+
+.mod-group-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 分组标题条较窄（含嵌套子组）时先省略顺序范围，只保留模组数量，避免挤占名称与操作按钮。 */
+@container (max-width: 340px) {
+  .mod-group-order {
+    display: none;
+  }
+}
+
+.mod-group-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-wrap: nowrap;
+}
+
+.mod-group-actions .btn-small {
+  padding: 2px 4px;
+}
+
+.mod-group-children {
+  margin: 0 0 0 10px;
+  padding: 0 0 0 10px;
+  border-left: 1px solid var(--line);
 }
 
 .mod-drop-tail {
@@ -4009,108 +4182,211 @@ button {
   margin-top: 2px;
 }
 
-/* git 提交时间线 */
-.commit-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.commit-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  padding: 10px 10px 10px 8px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--dur-2) var(--ease-standard);
-}
-
-.commit-item:last-child {
-  border-bottom-color: transparent;
-}
-
-.commit-item:hover {
-  background: #22313b;
-}
-
-.commit-item.is-selected {
-  background: var(--accent-soft);
-  box-shadow: inset 3px 0 0 var(--accent-hover);
-}
-
-.commit-dot {
-  flex: 0 0 10px;
-  width: 10px;
-  height: 10px;
-  margin-top: 5px;
-  border: 2px solid var(--line-strong);
-  border-radius: 50%;
-  background: var(--surface-inset);
-}
-
-.commit-item.is-head .commit-dot {
-  border-color: var(--accent-ink);
-  background: var(--accent-ink);
-}
-
-.commit-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.commit-top {
+/* 本地 / 演示工作区切换条 */
+.dev-workspace-bar {
   display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.dev-workspace-current {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dev-workspace-current strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+/* 模组包内置素材：About/ModIcon.png 与 About/Preview.png */
+.package-assets {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.package-asset-field {
+  gap: 6px;
+}
+
+.package-asset-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
-.commit-hash {
-  padding: 0 4px;
-  border: 1px solid var(--line);
-  background: var(--surface-inset);
-  color: var(--accent-ink);
-  font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
-  font-size: 12px;
+.package-asset-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 200px;
 }
 
-.commit-subject {
-  font-size: 13.5px;
-  font-weight: 600;
+.package-asset-info p {
+  margin: 0;
 }
 
-.commit-head-tag {
-  padding: 1px 5px;
-  border: 1px solid #6d5729;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+.asset-preview-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 84px;
+  height: 84px;
+  border: 2px solid var(--info-box-border);
+  background: var(--info-box-face);
+}
+
+.asset-preview-cover {
+  display: flex;
+  width: min(248px, 100%);
+  aspect-ratio: 16 / 9;
+  border: 2px solid var(--info-box-border);
+  background: var(--info-box-face);
+  overflow: hidden;
+}
+
+.asset-preview-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.asset-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 12.5px;
+}
+
+.asset-placeholder small {
+  color: var(--muted);
   font-size: 11px;
+}
+
+.asset-warn {
+  margin: 0;
+  color: var(--warn-ink);
+}
+
+/* 创意工坊多语言草稿：固定列出 Steam 支持的语言，直接切换编辑 */
+.workshop-lang-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 12px;
+}
+
+.workshop-lang-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.workshop-lang-tab.is-incomplete:not(.btn-primary) {
+  color: var(--warn-ink);
+}
+
+.workshop-lang-badge {
+  padding: 0 4px;
+  border: 1px solid rgba(0, 0, 0, 0.28);
+  background: rgba(0, 0, 0, 0.22);
+  font-size: 10px;
   font-weight: 700;
+  line-height: 1.45;
   white-space: nowrap;
 }
 
-.commit-meta {
-  color: var(--muted);
-  font-size: 12px;
+.workshop-lang-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--accent-ink);
+  box-shadow: 0 0 0 1px rgba(20, 24, 20, 0.35);
 }
 
-.dev-detail {
+.workshop-lang-dot.is-incomplete {
+  background: var(--warn-ink);
+}
+
+.workshop-lang-editor {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
 }
 
-.dev-detail .dev-editor-head {
-  margin-bottom: 0;
+.workshop-lang-editor.is-default {
+  border-color: var(--warn-line);
+  box-shadow: inset 3px 0 0 var(--accent-hover);
+}
+
+.workshop-lang-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.workshop-lang-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.workshop-lang-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.workshop-preview-details {
+  margin: 4px 0 10px;
+}
+
+.workshop-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.workshop-preview-title {
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.workshop-preview-desc {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
 }
 
 .dev-kv {
@@ -4162,23 +4438,6 @@ button {
   word-break: break-all;
 }
 
-.dev-notice {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 7px;
-  padding: 10px 12px;
-  border: var(--info-box-border-w) solid var(--info-box-border);
-  border-radius: 0;
-  background: var(--info-box-face);
-  font-size: 13.5px;
-  line-height: 1.6;
-}
-
-.dev-notice .btn {
-  margin-top: 2px;
-}
-
 .dev-confirm-body {
   display: flex;
   flex-direction: column;
@@ -4188,89 +4447,6 @@ button {
 .dev-confirm-body p {
   font-size: 14px;
   line-height: 1.6;
-}
-
-/* 版本管理 */
-.version-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.version-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  padding: 9px 10px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--dur-2) var(--ease-standard);
-}
-
-.version-item:last-child {
-  border-bottom-color: transparent;
-}
-
-.version-item:hover {
-  background: #22313b;
-}
-
-.version-item.is-selected {
-  background: var(--accent-soft);
-  box-shadow: inset 3px 0 0 var(--accent-hover);
-}
-
-.version-item-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.version-number {
-  font-size: 14px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.version-current-tag {
-  padding: 1px 5px;
-  border: 1px solid #6d5729;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.version-note {
-  color: var(--ink);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.dev-diff {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-}
-
-.dev-diff .diff {
-  padding-top: 0;
-  border-top: 0;
-}
-
-.tag-change {
-  background: #22323f;
-  color: #b9d4ea;
 }
 
 /* 发布与上传 */

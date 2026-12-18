@@ -198,7 +198,7 @@ function stripHtml(raw: string): string {
  * 既兼容 CDATA 里的 HTML（<br>、<p>），也兼容 XML 中真实的换行与块级标签；
  * 导入阶段不再把简介压成单行或按字数硬截断，列表的统一截断（2 行 + 悬浮全文）交给界面处理。
  */
-function descriptionTextFromXml(element: Element | undefined): string {
+export function descriptionTextFromXml(element: Element | undefined): string {
   if (!element) return ''
   const chunks: string[] = []
   const blockTag = /^(p|div|li|h[1-6]|ul|ol|tr|blockquote|pre)$/i
@@ -224,7 +224,7 @@ function descriptionTextFromXml(element: Element | undefined): string {
   return chunks.join('')
 }
 
-function normalizeDescription(raw: string): string {
+export function normalizeDescription(raw: string): string {
   return stripHtml(raw)
     .replace(/\r\n?/g, '\n')
     .split('\n')
