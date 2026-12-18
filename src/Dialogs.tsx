@@ -290,7 +290,12 @@ export function SwitchPreviewDialog({
   const diff = computeDiff(currentConfig, combo.config, mods)
   return (
     <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="presentation">
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="preview-title">
+      <div
+        className="modal modal-preview"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="preview-title"
+      >
         <h2 id="preview-title">切换到「{combo.name}」</h2>
         <p className="muted">确认后立即生效；生效后可用「撤销」回到切换前的配置。</p>
         <DiffView diff={diff} />

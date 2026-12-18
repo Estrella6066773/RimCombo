@@ -356,6 +356,9 @@ button {
 .voice-result,
 .mod-settings,
 .mod-settings-empty,
+.mod-group,
+.diff-section,
+.diff-setting-mod,
 .voice-panel,
 .select-menu,
 .mods-dock {
@@ -1742,23 +1745,29 @@ button {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 
-/* 分组：嵌套渲染、可折叠、可移除；只改变组织方式，不改变平铺加载顺序 */
+/* 分组：嵌套渲染、可折叠、可移除；只改变组织方式，不改变平铺加载顺序。
+   沿用统一斜切面系统：蓝色面板外框（4px 斜切 + 1px 外轮廓、方角），
+   标题条用面板正面，子项区为内凹深色底面，与 Mod 页的环世界式面板风格一致。 */
 .mod-group {
+  --bevel-face: var(--tone-blue-face);
+  --bevel-light: var(--tone-blue-light);
+  --bevel-dark: var(--tone-blue-dark);
+  --bevel-outline: var(--tone-blue-outline);
   list-style: none;
-  margin: 4px 0;
-  border: 1px solid var(--line);
-  border-left: 2px solid var(--accent-hover);
-  border-radius: var(--radius-sm);
-  background: rgba(21, 25, 29, 0.35);
+  margin: 6px 0;
   container-type: inline-size;
 }
 
 .mod-group.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent-ink);
+  box-shadow:
+    0 0 0 var(--bevel-outline-w) var(--bevel-outline),
+    inset 0 2px 0 var(--accent-ink);
 }
 
 .mod-group.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent-ink);
+  box-shadow:
+    0 0 0 var(--bevel-outline-w) var(--bevel-outline),
+    inset 0 -2px 0 var(--accent-ink);
 }
 
 .mod-group-head {
@@ -1769,16 +1778,11 @@ button {
   flex-wrap: nowrap;
   min-width: 0;
   padding: 6px 8px;
-  background: var(--surface-soft);
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-}
-
-.mod-group.is-collapsed > .mod-group-head {
-  border-radius: var(--radius-sm);
+  background: var(--bevel-face);
 }
 
 .mod-group:not(.is-collapsed) > .mod-group-head {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--bevel-dark);
 }
 
 .mod-group-toggle {
@@ -1793,9 +1797,9 @@ button {
   max-width: 220px;
   padding: 2px 4px;
   border: 1px solid transparent;
-  border-radius: 2px;
+  border-radius: 0;
   background: transparent;
-  color: var(--ink);
+  color: var(--ink-strong);
   font: inherit;
   font-size: 13.5px;
   font-weight: 650;
@@ -1804,13 +1808,14 @@ button {
 
 .mod-group-name:hover {
   border-color: var(--line-strong);
-  background: rgba(0, 0, 0, 0.16);
+  background: var(--surface-inset);
 }
 
 .mod-group-name:focus {
   outline: none;
-  border-color: var(--accent-hover);
-  background: rgba(0, 0, 0, 0.24);
+  border-color: var(--accent-ink);
+  background: var(--surface-inset);
+  box-shadow: 0 0 0 1px var(--accent-hover);
 }
 
 .mod-group-meta {
@@ -1841,10 +1846,41 @@ button {
   padding: 2px 4px;
 }
 
+/* 分组展开 / 收起动画：grid-template-rows 在 0fr↔1fr 间过渡，内层裁剪溢出。
+   折叠时保留子项节点以播放收拢动画；折叠状态不可交互并移出焦点顺序。 */
+.mod-group-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--dur-3) var(--ease-emphasized-decelerate),
+    opacity var(--dur-3) var(--ease-emphasized-decelerate),
+    visibility 0s linear var(--dur-3);
+}
+
+.mod-group-body.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    grid-template-rows var(--dur-3) var(--ease-emphasized-decelerate),
+    opacity var(--dur-3) var(--ease-emphasized-decelerate),
+    visibility 0s;
+}
+
+.mod-group-body-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
 .mod-group-children {
-  margin: 0 0 0 10px;
-  padding: 0 0 0 10px;
-  border-left: 1px solid var(--line);
+  margin: 0;
+  padding: 4px 4px 6px 12px;
+  background: var(--surface-inset);
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.45);
 }
 
 .mod-drop-tail {
@@ -3009,6 +3045,27 @@ button {
   width: min(600px, 100%);
 }
 
+/* 切换确认框：尺寸固定，展开 / 收起差异折叠节时外框不跳动；
+   差异清单区域独立滚动，标题与底部操作按钮保持可见。 */
+.modal.modal-preview {
+  height: min(540px, calc(100vh - 40px));
+  overflow: hidden;
+}
+
+.modal-preview > h2,
+.modal-preview > p,
+.modal-preview > .modal-actions {
+  flex: 0 0 auto;
+}
+
+.modal-preview .diff {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-gutter: stable;
+}
+
 .import-modal {
   width: min(680px, 100%);
 }
@@ -3291,9 +3348,13 @@ button {
 .diff {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   border-top: 1px solid var(--line);
   padding-top: 10px;
+}
+
+.diff > * {
+  flex: 0 0 auto;
 }
 
 .diff-block {
@@ -3306,6 +3367,172 @@ button {
   font-size: 13px;
   font-weight: 700;
   color: var(--ink);
+}
+
+/* 切换预览差异清单：沿用环世界式斜切面系统。
+   一级折叠节（将启用 / 将停用 / 设置变化）为蓝色斜切面板；
+   展开区与嵌套模组行的展开区使用内凹深色底面，视觉语言与 Mod 分组一致。
+   折叠沿用 grid-template-rows 0fr↔1fr 过渡；折叠内容移出焦点顺序并禁止指针交互。 */
+.diff-section {
+  --bevel-face: var(--tone-blue-face);
+  --bevel-light: var(--tone-blue-light);
+  --bevel-dark: var(--tone-blue-dark);
+  --bevel-outline: var(--tone-blue-outline);
+}
+
+.diff-setting-mod {
+  --bevel-face: var(--tone-surface-soft-face);
+  --bevel-light: var(--tone-surface-soft-light);
+  --bevel-dark: var(--tone-surface-soft-dark);
+  --bevel-outline: var(--tone-surface-soft-outline);
+}
+
+.diff-section-toggle {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: #e3c47f;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-2) var(--ease-standard);
+}
+
+.diff-section-toggle:hover {
+  background: var(--tone-blue-face-hover);
+}
+
+.diff-section-toggle .diff-title {
+  color: inherit;
+}
+
+.diff-chevron {
+  flex: 0 0 12px;
+  width: 12px;
+  color: currentColor;
+  font-size: 12px;
+  line-height: 1;
+  text-align: center;
+  transform-origin: center;
+  transition: transform var(--dur-2) var(--ease-spring);
+}
+
+.diff-section.is-open > .diff-section-toggle .diff-chevron,
+.diff-setting-mod.is-open > .diff-mod-toggle .diff-chevron {
+  transform: rotate(90deg);
+}
+
+.diff-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--dur-3) var(--ease-emphasized-decelerate),
+    opacity var(--dur-3) var(--ease-emphasized-decelerate),
+    visibility 0s linear var(--dur-3);
+}
+
+.diff-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    grid-template-rows var(--dur-3) var(--ease-emphasized-decelerate),
+    opacity var(--dur-3) var(--ease-emphasized-decelerate),
+    visibility 0s;
+}
+
+.diff-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.diff-section .diff-collapse-inner {
+  background: var(--surface-inset);
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.45);
+}
+
+.diff-list.diff-section-list {
+  padding: 7px 10px 8px 26px;
+}
+
+.diff-note {
+  padding: 7px 10px;
+  border: var(--info-box-border-w) solid var(--info-box-border);
+  background: var(--info-box-face);
+}
+
+.diff-note .diff-title {
+  color: #e3c47f;
+}
+
+.diff-setting-mods {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diff-mod-toggle {
+  appearance: none;
+  width: 100%;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-strong);
+  font-size: 13px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-2) var(--ease-standard);
+}
+
+.diff-mod-toggle:hover {
+  background: var(--tone-surface-soft-light);
+}
+
+.diff-mod-toggle .diff-chevron {
+  color: #e3c47f;
+}
+
+.diff-mod-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-mod-count {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-list.diff-mod-setting-list {
+  margin: 0;
+  padding: 6px 10px 8px 24px;
+  border-top: 1px solid var(--tone-surface-soft-dark);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .diff-list {

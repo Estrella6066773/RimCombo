@@ -1824,15 +1824,21 @@ function ModsPage({
             </button>
           </div>
         </div>
-        {!collapsed && (
-          <ul className="mod-list mod-group-children">
-            {group.children.map((child, index) =>
-              child.kind === 'mod'
-                ? renderRow(child.id, col, index, group.children.length)
-                : renderGroup(child, col, index, group.children.length),
-            )}
-          </ul>
-        )}
+        <div
+          className={`mod-group-body${collapsed ? '' : ' is-open'}`}
+          aria-hidden={collapsed}
+          inert={collapsed}
+        >
+          <div className="mod-group-body-inner">
+            <ul className="mod-list mod-group-children">
+              {group.children.map((child, index) =>
+                child.kind === 'mod'
+                  ? renderRow(child.id, col, index, group.children.length)
+                  : renderGroup(child, col, index, group.children.length),
+              )}
+            </ul>
+          </div>
+        </div>
       </li>
     )
   }
