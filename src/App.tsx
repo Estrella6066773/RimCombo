@@ -25,6 +25,16 @@ import { DeveloperWorkspace, type DevModuleKey } from './DeveloperPages'
 import { DirtyPromptDialog, SaveComboDialog, SwitchPreviewDialog } from './Dialogs'
 import { ModIcon, PlatformBadge, PlatformIcon } from './icons'
 import { ModImportDialog, type ImportedModEntry } from './ModImportDialog'
+import {
+  canUseLocalGame,
+  makePlaceholderMod,
+  MODS_CONFIG_FILE_NAME,
+  modIdForPackage,
+  packageIdsForEnabled,
+  pickLocalRimWorldGame,
+  writeModsConfigXml,
+  type LocalGameSession,
+} from './localGame'
 import type { RawModFolder } from './localModImport'
 import {
   applyLocalWrite,
@@ -108,6 +118,20 @@ const PAGE_TITLES: Record<Page, string> = {
 
 const WORKSHOP_DRAFTS_STORAGE_KEY = 'rimdeck.workshopDrafts.v1'
 const DEVELOPER_MODE_STORAGE_KEY = 'rimdeck.developerMode.v1'
+const LOCAL_COMBOS_STORAGE_PREFIX = 'rimdeck.localCombos.v1:'
+
+/** 合并两次读取到的本地模组原始文件：同名文件夹以新读取的为准。 */
+function mergeRawFolders(existing: RawModFolder[], incoming: RawModFolder[]): RawModFolder[] {
+  if (incoming.length === 0) return existing
+  const map = new Map(existing.map((folder) => [folder.folderName, folder]))
+  for (const folder of incoming) map.set(folder.folderName, folder)
+  return [...map.values()]
+}
+
+/** 返回一套全新的初始演示组合，避免与本机模式的数据共用可变对象。 */
+function freshInitialCombos(): Combo[] {
+  return INITIAL_COMBOS.map((combo) => ({ ...combo, config: cloneConfig(combo.config) }))
+}
 
 function initialDemoPackages(): Record<string, DevPackage> {
   return Object.fromEntries(
@@ -166,8 +190,11 @@ export default function App() {
   const [activeComboId, setActiveComboId] = useState<string | null>(
     () => initialActiveCombos()['install-steam'],
   )
-  const [combos, setCombos] = useState<Combo[]>(() => INITIAL_COMBOS)
+  const [combos, setCombos] = useState<Combo[]>(() => freshInitialCombos())
   const [mods, setMods] = useState<ModInfo[]>(() => MODS)
+  /** 已连接的本机 RimWorld 目录（ModsConfig.xml 会话）；为 null 时为演示模式。 */
+  const [localGame, setLocalGame] = useState<LocalGameSession | null>(null)
+  const [localGameBusy, setLocalGameBusy] = useState(false)
   /** 「未启用」列的分组布局（仅用于界面组织，不写入组合配置）。 */
   const [disabledLayout, setDisabledLayout] = useState<ModLayoutNode[]>(() =>
     layoutFromEnabled(MODS.map((m) => m.id)),
@@ -238,6 +265,19 @@ export default function App() {
       // 无法写入时退化为仅当前页面有效。
     }
   }, [developerMode])
+
+  /** 本机模式下把组合保存在本浏览器，刷新后重新连接同一目录时仍可使用。 */
+  useEffect(() => {
+    if (!localGame) return
+    try {
+      window.localStorage.setItem(
+        `${LOCAL_COMBOS_STORAGE_PREFIX}${localGame.rootName}`,
+        JSON.stringify(combos),
+      )
+    } catch {
+      // 存储不可用时组合仍保留在当前页面内存中。
+    }
+  }, [combos, localGame])
 
   const install = installs.find((i) => i.id === currentInstallId) ?? installs[0]
   const currentConfig = config
@@ -544,8 +584,158 @@ export default function App() {
     })
   }
 
+  // ---- 本机 RimWorld 目录：读取 ModsConfig.xml，切换 / 保存时写回 ----
+  /**
+   * 把启用列表（按当前顺序）写回本机 ModsConfig.xml。演示模式直接返回 true。
+   * 写入失败时不改变当前配置，并在横幅里说明原因。
+   */
+  async function writeLocalActiveMods(enabled: string[]): Promise<boolean> {
+    if (!localGame) return true
+    try {
+      const packageIds = packageIdsForEnabled(enabled, localGame.packageIdByModId)
+      const nextXml = await writeModsConfigXml(
+        localGame.xmlHandle,
+        localGame.originalXml,
+        packageIds,
+      )
+      setLocalGame((prev) =>
+        prev && prev.xmlHandle === localGame.xmlHandle
+          ? { ...prev, originalXml: nextXml, activeMods: packageIds }
+          : prev,
+      )
+      return true
+    } catch (err) {
+      setFeedback({
+        message: `写入 ${MODS_CONFIG_FILE_NAME} 失败：${
+          (err as Error)?.message ?? '未知错误'
+        }。当前配置未改变。`,
+        canUndo: false,
+      })
+      return false
+    }
+  }
+
+  async function handlePickLocalGame() {
+    if (localGameBusy) return
+    setLocalGameBusy(true)
+    try {
+      const result = await pickLocalRimWorldGame({ language: uiLanguage, knownMods: mods })
+      if (!result) return
+      const { session, mods: localMods, enabled, settings } = result
+      const baseConfig: ConfigState = {
+        enabled,
+        settings,
+        layout: layoutFromEnabled(enabled),
+      }
+      const currentCombo: Combo = {
+        id: 'local-current',
+        name: '当前游戏配置',
+        note: `读取自本机 ${MODS_CONFIG_FILE_NAME}${
+          session.version ? ` · ${session.version}` : ''
+        }`,
+        updatedAt: nowLabel(),
+        config: baseConfig,
+      }
+      // 读取该目录在本浏览器保存过的组合；过滤掉引用了当前模组库中不存在模组的旧组合。
+      const knownIds = new Set(localMods.map((m) => m.id))
+      let savedCombos: Combo[] = []
+      try {
+        const raw = window.localStorage.getItem(
+          `${LOCAL_COMBOS_STORAGE_PREFIX}${session.rootName}`,
+        )
+        if (raw) {
+          const parsed = JSON.parse(raw) as Combo[]
+          if (Array.isArray(parsed)) {
+            savedCombos = parsed
+              .filter(
+                (c) =>
+                  c &&
+                  typeof c.name === 'string' &&
+                  c.id !== 'local-current' &&
+                  c.config &&
+                  Array.isArray(c.config.enabled) &&
+                  c.config.enabled.every((id) => knownIds.has(id)),
+              )
+              .map((c) => ({
+                ...c,
+                config: {
+                  ...cloneConfig(c.config),
+                  settings: { ...settings, ...c.config.settings },
+                },
+              }))
+          }
+        }
+      } catch {
+        savedCombos = []
+      }
+      const localInstall: Install = {
+        id: 'install-local',
+        platform: 'manual',
+        path: `本机目录：${session.rootName}`,
+        version: session.version || '从 ModsConfig.xml 读取',
+      }
+      setLocalGame(session)
+      setRawLocalFolders((prev) => mergeRawFolders(prev, session.rawFolders))
+      setMods(localMods)
+      setCombos([currentCombo, ...savedCombos])
+      setConfig(cloneConfig(baseConfig))
+      setActiveComboId(currentCombo.id)
+      setDirty(false)
+      setUndo(null)
+      setDisabledLayout(layoutFromEnabled(localMods.map((m) => m.id)))
+      setCollapsedGroups(new Set())
+      setVoiceOpen(false)
+      setModal(null)
+      setInstalls((prev) => [...prev.filter((i) => i.id !== 'install-local'), localInstall])
+      setCurrentInstallId('install-local')
+      setPage('launch')
+      setFeedback({
+        message: `已连接本机 ${MODS_CONFIG_FILE_NAME}：启用 ${enabled.length} 个模组${
+          session.version ? `（游戏版本 ${session.version}）` : ''
+        }；切换或保存组合时会把启用列表与顺序写回该文件`,
+        canUndo: false,
+      })
+    } catch (err) {
+      setModal(null)
+      setFeedback({
+        message: (err as Error)?.message ?? '读取本机 RimWorld 目录失败，请重试。',
+        canUndo: false,
+      })
+    } finally {
+      setLocalGameBusy(false)
+    }
+  }
+
+  /** 断开本机目录并恢复初始演示数据（不会改动磁盘上的 ModsConfig.xml）。 */
+  function handleLeaveLocalGame() {
+    const demoConfigs = initialConfigs()
+    const demoActive = initialActiveCombos()['install-steam']
+    setLocalGame(null)
+    setLocalGameBusy(false)
+    setInstalls(INITIAL_INSTALLS)
+    setCurrentInstallId('install-steam')
+    setConfig(cloneConfig(demoConfigs['install-steam']))
+    setActiveComboId(demoActive)
+    setCombos(freshInitialCombos())
+    setMods(MODS)
+    setDirty(false)
+    setUndo(null)
+    setRawLocalFolders([])
+    setDisabledLayout(layoutFromEnabled(MODS.map((m) => m.id)))
+    setCollapsedGroups(new Set())
+    setVoiceOpen(false)
+    setModal(null)
+    setFeedback({
+      message: `已断开本机目录并返回演示数据（不会改动磁盘上的 ${MODS_CONFIG_FILE_NAME}）`,
+      canUndo: false,
+    })
+  }
+
   // ---- 保存组合（新建或覆盖已有组合） ----
-  function handleSaveCombo(name: string, overwriteId?: string) {
+  async function handleSaveCombo(name: string, overwriteId?: string) {
+    const ok = await writeLocalActiveMods(currentConfig.enabled)
+    if (!ok) return
+    const writeNote = localGame ? `，并写入本机 ${MODS_CONFIG_FILE_NAME}` : ''
     const overwriteTarget = overwriteId ? combos.find((c) => c.id === overwriteId) : null
     const returnTo = modal?.type === 'save' ? modal.returnTo : undefined
     if (overwriteTarget) {
@@ -561,13 +751,13 @@ export default function App() {
       setDirty(false)
       setModal(null)
       if (!returnTo) {
-        setFeedback({ message: `已覆盖组合「${overwriteTarget.name}」`, canUndo: false })
+        setFeedback({ message: `已覆盖组合「${overwriteTarget.name}」${writeNote}`, canUndo: false })
         return
       }
       if (returnTo.via === 'gui') {
         setModal({ type: 'preview', combo: returnTo.combo })
       } else {
-        applySwitch(returnTo.combo)
+        void applySwitch(returnTo.combo)
       }
       return
     }
@@ -583,18 +773,20 @@ export default function App() {
     setDirty(false)
     setModal(null)
     if (!returnTo) {
-      setFeedback({ message: `已保存组合「${name}」`, canUndo: false })
+      setFeedback({ message: `已保存组合「${name}」${writeNote}`, canUndo: false })
       return
     }
     if (returnTo.via === 'gui') {
       setModal({ type: 'preview', combo: returnTo.combo })
     } else {
-      applySwitch(returnTo.combo)
+      void applySwitch(returnTo.combo)
     }
   }
 
   // ---- 应用切换 / 撤销 ----
-  function applySwitch(combo: Combo) {
+  async function applySwitch(combo: Combo) {
+    const ok = await writeLocalActiveMods(combo.config.enabled)
+    if (!ok) return
     setUndo({
       kind: 'combo',
       config: cloneConfig(currentConfig),
@@ -606,17 +798,29 @@ export default function App() {
     setDirty(false)
     setModal(null)
     setVoiceOpen(false)
-    setFeedback({ message: `已切换到「${combo.name}」`, canUndo: true })
+    setFeedback({
+      message: localGame
+        ? `已切换到「${combo.name}」，并写入本机 ${MODS_CONFIG_FILE_NAME}`
+        : `已切换到「${combo.name}」`,
+      canUndo: true,
+    })
   }
 
-  function handleUndo() {
+  async function handleUndo() {
     if (!undo) return
     const u = undo
+    const ok = await writeLocalActiveMods(u.config.enabled)
+    if (!ok) return
     setConfig(cloneConfig(u.config))
     setActiveComboId(u.activeComboId)
     setDirty(u.dirty)
     setUndo(null)
-    setFeedback({ message: '已撤销，恢复切换前的配置', canUndo: false })
+    setFeedback({
+      message: localGame
+        ? `已撤销，恢复切换前的配置并写入本机 ${MODS_CONFIG_FILE_NAME}`
+        : '已撤销，恢复切换前的配置',
+      canUndo: false,
+    })
   }
 
   // ---- 开发者分组（模组管理）：模组包资料（About/）、本地工作区、创意工坊草稿与图片 ----
@@ -733,7 +937,7 @@ export default function App() {
     if (dirty) {
       setModal({ type: 'dirty', combo, via: 'voice' })
     } else {
-      applySwitch(combo)
+      void applySwitch(combo)
     }
   }
 
@@ -744,7 +948,7 @@ export default function App() {
     if (via === 'gui') {
       setModal({ type: 'preview', combo })
     } else {
-      applySwitch(combo)
+      void applySwitch(combo)
     }
   }
 
@@ -802,10 +1006,22 @@ export default function App() {
     if (refreshingMods) return
     setRefreshingMods(true)
     window.setTimeout(() => {
-      const map = new Map(MODS.map((m) => [m.id, m]))
+      // 演示模式以内置模组库为底；本机模式保留当前模组库（不把演示模组混入真实配置）。
+      const map = new Map<string, ModInfo>(localGame ? [] : MODS.map((m) => [m.id, m]))
+      if (localGame) {
+        for (const m of mods) map.set(m.id, m)
+      }
       if (rawLocalFolders.length > 0) {
         const parsed = parseModFolders(rawLocalFolders, { language: uiLanguage })
         for (const r of parsed) map.set(r.mod.id, r.mod)
+      }
+      if (localGame) {
+        // 补回 ModsConfig.xml 中启用、但当前模组库里还没有元数据的先占位。
+        for (const pkg of localGame.activeMods) {
+          const candidate =
+            localGame.modIdByPackageId[pkg.toLowerCase()] ?? modIdForPackage(pkg)
+          if (!map.has(candidate)) map.set(candidate, makePlaceholderMod(pkg, candidate))
+        }
       }
       const nextMods = [...map.values()]
       setMods(nextMods)
@@ -820,7 +1036,9 @@ export default function App() {
   function handleLaunch() {
     const comboLabel = activeCombo ? `组合「${activeCombo.name}」` : '当前自定义配置'
     setFeedback({
-      message: `正在用${comboLabel}启动 RimWorld（${PLATFORM_LABEL[install.platform]} 安装，模拟启动）`,
+      message: localGame
+        ? `本机 ${MODS_CONFIG_FILE_NAME} 已同步为${comboLabel}；请在 Steam 或游戏目录中启动 RimWorld（网页原型无法直接拉起桌面程序）`
+        : `正在用${comboLabel}启动 RimWorld（${PLATFORM_LABEL[install.platform]} 安装，模拟启动）`,
       canUndo: false,
     })
   }
@@ -974,8 +1192,12 @@ export default function App() {
           </div>
         </div>
         <div className="sidebar-foot">
-          <div className="small">原型 · 模拟数据</div>
-          <div className="small muted-light">可选读取本地模组文件夹</div>
+          <div className="small">
+            {localGame ? `本机 · ${localGame.rootName}` : '原型 · 模拟数据'}
+          </div>
+          <div className="small muted-light">
+            {localGame ? `写回 ${MODS_CONFIG_FILE_NAME}` : '可选读取本地模组文件夹'}
+          </div>
         </div>
       </aside>
 
@@ -987,6 +1209,14 @@ export default function App() {
             </h1>
           </div>
           <div className="topbar-status">
+            {localGame && (
+              <span
+                className="pill pill-ok"
+                title={`已连接本机目录 ${localGame.rootName}；切换或保存组合时写回 ${MODS_CONFIG_FILE_NAME}`}
+              >
+                本机 · {localGame.rootName}
+              </span>
+            )}
             <span className="pill pill-plain">当前组合：{activeCombo ? activeCombo.name : '自定义配置'}</span>
             <span className={`pill ${dirty ? 'pill-warn' : 'pill-ok'}`}>
               {dirty ? '● 有未保存的改动' : '✓ 已保存'}
@@ -1003,7 +1233,13 @@ export default function App() {
             <span>{shownFeedback.message}</span>
             <div className="banner-actions">
               {shownFeedback.canUndo && undo && (
-                <button type="button" className="btn btn-small" onClick={handleUndo}>
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  onClick={() => {
+                    void handleUndo()
+                  }}
+                >
                   撤销
                 </button>
               )}
@@ -1140,6 +1376,7 @@ export default function App() {
           config={currentConfig}
           mods={mods}
           defaultName={shownModal.returnTo ? `组合-${combos.length}` : ''}
+          writeTarget={localGame ? MODS_CONFIG_FILE_NAME : undefined}
           closing={modalPresence.closing}
           onCancel={() => setModal(null)}
           onSave={handleSaveCombo}
@@ -1150,9 +1387,12 @@ export default function App() {
           combo={shownModal.combo}
           currentConfig={currentConfig}
           mods={mods}
+          writeTarget={localGame ? MODS_CONFIG_FILE_NAME : undefined}
           closing={modalPresence.closing}
           onCancel={() => setModal(null)}
-          onConfirm={() => applySwitch(shownModal.combo)}
+          onConfirm={() => {
+            void applySwitch(shownModal.combo)
+          }}
         />
       )}
       {modalPresence.mounted && shownModal?.type === 'dirty' && (
@@ -1176,10 +1416,18 @@ export default function App() {
           currentId={currentInstallId}
           scanning={scanning}
           scanInfo={scanInfo}
+          localGameName={localGame?.rootName ?? null}
+          localGameVersion={localGame?.version ?? ''}
+          localGameBusy={localGameBusy}
+          localGameSupported={canUseLocalGame()}
           closing={modalPresence.closing}
           onRescan={handleScan}
           onApply={handlePathConfirm}
           onDelete={handleDeleteInstall}
+          onPickLocalGame={() => {
+            void handlePickLocalGame()
+          }}
+          onLeaveLocalGame={handleLeaveLocalGame}
           onCancel={() => setModal(null)}
         />
       )}
@@ -2608,20 +2856,32 @@ function PathDialog({
   currentId,
   scanning,
   scanInfo,
+  localGameName,
+  localGameVersion,
+  localGameBusy,
+  localGameSupported,
   closing = false,
   onRescan,
   onApply,
   onDelete,
+  onPickLocalGame,
+  onLeaveLocalGame,
   onCancel,
 }: {
   installs: Install[]
   currentId: string
   scanning: boolean
   scanInfo: string
+  localGameName: string | null
+  localGameVersion: string
+  localGameBusy: boolean
+  localGameSupported: boolean
   closing?: boolean
   onRescan: () => void
   onApply: (install: Install, isNew: boolean) => void
   onDelete: (id: string) => void
+  onPickLocalGame: () => void
+  onLeaveLocalGame: () => void
   onCancel: () => void
 }) {
   const [selectedId, setSelectedId] = useState(currentId)
@@ -2775,6 +3035,47 @@ function PathDialog({
           <p className="muted small">
             填写后会优先使用这条手动路径；清空则改用上方选中的自动扫描结果。
           </p>
+        </div>
+
+        <div className="manual-path-block">
+          <div className="manual-path-title">本机 {MODS_CONFIG_FILE_NAME}（真实读取与写回）</div>
+          <p className="muted small">
+            选择 RimWorld 的用户配置文件夹（Windows 通常为{' '}
+            <code>%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios</code>
+            ，里面应有 <code>{MODS_CONFIG_FILE_NAME}</code>）。连接后，切换或保存组合会把启用列表与加载顺序写回该文件；模组设置与尚未读取到元数据的创意工坊模组只在本应用中管理。不连接时仍使用演示数据，不受影响。
+          </p>
+          {localGameName ? (
+            <p className="scan-info" role="status">
+              已连接本机目录：<strong>{localGameName}</strong>
+              {localGameVersion ? `（游戏版本 ${localGameVersion}）` : ''} · 切换 / 保存组合时写回{' '}
+              {MODS_CONFIG_FILE_NAME}
+            </p>
+          ) : localGameSupported ? (
+            <p className="muted small">当前浏览器支持文件系统访问，可连接本机目录。</p>
+          ) : (
+            <p className="muted small">
+              当前浏览器不支持文件系统访问（需要 Chromium / Edge），此功能不可用；演示模式不受影响。
+            </p>
+          )}
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={!localGameSupported || localGameBusy}
+              onClick={onPickLocalGame}
+            >
+              {localGameBusy
+                ? '读取中…'
+                : localGameName
+                  ? '重新选择本机配置目录…'
+                  : '选择本机 RimWorld 配置目录…'}
+            </button>
+            {localGameName && (
+              <button type="button" className="btn btn-quiet" onClick={onLeaveLocalGame}>
+                断开并返回演示数据
+              </button>
+            )}
+          </div>
         </div>
 
         <FormError message={error} />

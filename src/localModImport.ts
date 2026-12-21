@@ -3,16 +3,23 @@
 
 import type { ModFile } from './modReader'
 
-interface FsFileHandle {
+export interface FsFileHandle {
   kind: 'file'
   name: string
   getFile(): Promise<File>
+  createWritable?: () => Promise<{
+    write: (data: string | Blob | BufferSource) => Promise<void>
+    close: () => Promise<void>
+    abort?: () => Promise<void>
+  }>
 }
 
-interface FsDirHandle {
+export interface FsDirHandle {
   kind: 'directory'
   name: string
   values(): AsyncIterable<FsDirHandle | FsFileHandle>
+  getDirectoryHandle?: (name: string, options?: { create?: boolean }) => Promise<FsDirHandle>
+  getFileHandle?: (name: string, options?: { create?: boolean }) => Promise<FsFileHandle>
 }
 
 type DirectoryPickerWindow = Window & {
@@ -73,15 +80,15 @@ async function directoryHasAbout(dir: FsDirHandle): Promise<boolean> {
   return aboutEntries.some((e) => e.kind === 'file' && e.name.toLowerCase() === 'about.xml')
 }
 
-async function findModRoots(dir: FsDirHandle, depth = 0): Promise<FsDirHandle[]> {
+async function findModRoots(dir: FsDirHandle, depth = 0, maxDepth = 2): Promise<FsDirHandle[]> {
   if (await directoryHasAbout(dir)) return [dir]
-  if (depth >= 2) return []
+  if (depth >= maxDepth) return []
   const entries = await listEntries(dir)
   const dirs = entries.filter((e): e is FsDirHandle => e.kind === 'directory')
   const found: FsDirHandle[] = []
   for (const child of dirs) {
     if (shouldSkipDir(child.name)) continue
-    found.push(...(await findModRoots(child, depth + 1)))
+    found.push(...(await findModRoots(child, depth + 1, maxDepth)))
   }
   return found
 }
@@ -115,6 +122,20 @@ async function readModDirectory(root: FsDirHandle): Promise<RawModFolder> {
 
 export function canUseDirectoryPicker(): boolean {
   return typeof window !== 'undefined' && 'showDirectoryPicker' in window
+}
+
+/**
+ * 读取已获得的目录句柄下的模组文件夹（用于本机 RimWorld 目录的 Mods/）。
+ * 与 pickModsWithDirectoryPicker 共用 About.xml 识别与文件过滤逻辑。
+ */
+export async function readModFoldersFromDirectory(
+  root: FsDirHandle,
+  maxDepth = 1,
+): Promise<RawModFolder[]> {
+  const roots = await findModRoots(root, 0, maxDepth)
+  const result: RawModFolder[] = []
+  for (const modRoot of roots) result.push(await readModDirectory(modRoot))
+  return result
 }
 
 /** 让用户选择一个 mod 文件夹或包含多个 mod 的父文件夹。取消时返回 null。 */

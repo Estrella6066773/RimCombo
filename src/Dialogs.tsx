@@ -10,6 +10,7 @@ export function SaveComboDialog({
   config,
   mods,
   defaultName,
+  writeTarget,
   closing = false,
   onCancel,
   onSave,
@@ -18,6 +19,8 @@ export function SaveComboDialog({
   config: ConfigState
   mods: ModInfo[]
   defaultName?: string
+  /** 已连接本机目录时显示：保存同时写回该文件。 */
+  writeTarget?: string
   closing?: boolean
   onCancel: () => void
   /** overwriteId 有值时覆盖对应已有组合（沿用原名称与备注，只替换配置与更新时间）。 */
@@ -218,6 +221,11 @@ export function SaveComboDialog({
                 ))}
               </ul>
             )}
+            {writeTarget && (
+              <p className="save-summary">
+                已连接本机目录：保存时会把启用列表与加载顺序写入本机 {writeTarget}；模组设置仅保存在本应用组合中。
+              </p>
+            )}
           </div>
           <div className="modal-actions">
             <button
@@ -276,6 +284,7 @@ export function SwitchPreviewDialog({
   combo,
   currentConfig,
   mods,
+  writeTarget,
   closing = false,
   onCancel,
   onConfirm,
@@ -283,6 +292,8 @@ export function SwitchPreviewDialog({
   combo: Combo
   currentConfig: ConfigState
   mods: ModInfo[]
+  /** 已连接本机目录时显示：确认同时写回该文件。 */
+  writeTarget?: string
   closing?: boolean
   onCancel: () => void
   onConfirm: () => void
@@ -298,6 +309,11 @@ export function SwitchPreviewDialog({
       >
         <h2 id="preview-title">切换到「{combo.name}」</h2>
         <p className="muted">确认后立即生效；生效后可用「撤销」回到切换前的配置。</p>
+        {writeTarget && (
+          <p className="muted">
+            已连接本机目录：确认后会把启用列表与加载顺序写入本机 {writeTarget}；模组设置仅保存在本应用组合中。
+          </p>
+        )}
         <DiffView diff={diff} />
         <div className="modal-actions">
           <button type="button" className="btn btn-primary" onClick={onConfirm}>
