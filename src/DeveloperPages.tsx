@@ -1173,7 +1173,7 @@ function buildWorkshopUploadPackage(
     const main =
         localizations.find((entry) => entry.lang === draft.defaultLang) ?? localizations[0]
     return {
-        format: 'rimdeck-workshop-upload',
+        format: 'rimcombo-workshop-upload',
         formatVersion: 1,
         exportedAt: new Date().toISOString(),
         note: copy.exportNote,

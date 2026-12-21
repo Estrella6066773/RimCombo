@@ -1,4 +1,4 @@
-// Rim Combo 客户端设置与创意工坊草稿：写在程序目录 RimCombo/ 下。
+// RimCombo 客户端设置与创意工坊草稿：写在程序目录 RimCombo/ 下。
 //
 // 维护说明 · 联动
 //   vite 本机接口 GET/PUT /api/local-rimworld/program-data 调用本模块。

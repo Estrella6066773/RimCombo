@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 导出本机 RimWorld 游戏配置为可导入的「配置包」（Rim Combo config package）。
+// 导出本机 RimWorld 游戏配置为可导入的「配置包」（RimCombo config package）。
 //
 // 读取内容：
 //   1. 用户配置目录下的 Config/ModsConfig.xml：游戏版本、启用模组与加载顺序、已安装扩展包；
@@ -8,7 +8,7 @@
 //   4. 模组元数据：官方 Data/（核心与 DLC）、游戏 Mods/（含 ModsFolders.xml 中的额外目录、
 //      以及目录联接 / 符号链接）、Steam 创意工坊 294100 目录下的 About/About.xml。
 //
-// 输出一个 UTF-8 JSON 文件（默认 exports/<时间戳>.rimdeck.json），可被 Rim Combo 导入端解析。
+// 输出一个 UTF-8 JSON 文件（默认 exports/rimcombo-config-<时间戳>.rimcombo.json），可被 RimCombo 导入端解析。
 // 只读取用户配置目录与模组元数据，不修改任何游戏文件；不写入 mod 设置。
 
 import crypto from 'node:crypto'
@@ -21,9 +21,9 @@ import { findOfficialModIcon, officialModIconAvailable } from './officialModIcon
 import { localizeInstalledModMeta } from './officialModMeta.mjs'
 import { buildLiveSettingsTextInfo } from './modSettingsText.mjs'
 
-export const PACKAGE_FORMAT = 'rimdeck.config-package'
+export const PACKAGE_FORMAT = 'rimcombo.config-package'
 export const PACKAGE_FORMAT_VERSION = 1
-export const TOOL_NAME = 'rimdeck-export-rimworld-config'
+export const TOOL_NAME = 'rimcombo-export-rimworld-config'
 export const TOOL_VERSION = '1.0.0'
 
 const SHARED_SETTINGS = [
@@ -727,7 +727,7 @@ function parseCliArgs(argv) {
 function printHelp() {
   console.log(`用法：node tools/export-rimworld-config.mjs [选项]
 
-读取本机 RimWorld 游戏配置，整合为可导入 Rim Combo 的 JSON 配置包。
+读取本机 RimWorld 游戏配置，整合为可导入 RimCombo 的 JSON 配置包。
 
 选项：
   --config-dir <路径>     RimWorld 用户配置文件夹（含 Config/ModsConfig.xml），
@@ -735,7 +735,7 @@ function printHelp() {
   --game-dir <路径>       RimWorld 安装文件夹（含 Mods/ 与 Data/），可重复指定。
   --workshop-dir <路径>   Steam 创意工坊 294100 内容文件夹，可重复指定。
   --mods-dir <路径>       额外本地模组文件夹，可重复指定。
-  --out <路径>            输出文件路径；默认 exports/rimdeck-config-<时间戳>.rimdeck.json。
+  --out <路径>            输出文件路径；默认 exports/rimcombo-config-<时间戳>.rimcombo.json。
   --name <名称>           配置包名称；默认「本机游戏配置」。
   --no-shared             不包含 ModSettingsFramework / HugsLib 等共享框架设置。
   --compact               输出紧凑 JSON（默认带缩进）。
@@ -1529,7 +1529,7 @@ function defaultOutputPath() {
   const now = new Date()
   const p = (n) => String(n).padStart(2, '0')
   const stamp = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`
-  return path.join(process.cwd(), 'exports', `rimdeck-config-${stamp}.rimdeck.json`)
+  return path.join(process.cwd(), 'exports', `rimcombo-config-${stamp}.rimcombo.json`)
 }
 
 export function main(argv = process.argv.slice(2)) {

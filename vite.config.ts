@@ -257,7 +257,7 @@ function localRimWorldApi(): Plugin {
   }
 
   return {
-    name: 'rimdeck-local-rimworld-api',
+    name: 'rimcombo-local-rimworld-api',
     configureServer(server) {
       attach(server)
     },

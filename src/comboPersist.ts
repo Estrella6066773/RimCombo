@@ -3,7 +3,7 @@
 // 维护说明 · 联动
 //   App 接入本机配置后调用 loadSavedComboRecords，保存或改动组合后调用 saveSavedComboRecords。
 //   开发服务读写 /api/local-rimworld/combos。文件夹选择模式把同一套 SavedComboRecord 写入 localStorage。
-//   磁盘或新存储键为空时，从旧键 rimcombo.localCombos / rimgroup / rimdeck 迁移。
+//   磁盘或新存储键为空时，从旧键 rimcombo.localCombos 迁移。
 //
 // 维护说明 · 易错
 //   只保存用户组合，不保存 local-current。
@@ -23,7 +23,7 @@ import {
 import { loadCombosViaDevServer, saveCombosViaDevServer } from './localGameApi'
 import type { LocalGameSession } from './localGame'
 
-const LEGACY_COMBO_PREFIXES = ['rimcombo.localCombos.v1:', 'rimgroup.localCombos.v1:', 'rimdeck.localCombos.v1:']
+const LEGACY_COMBO_PREFIXES = ['rimcombo.localCombos.v1:']
 
 function readLegacyCombos(rootName: string): unknown {
   for (const prefix of LEGACY_COMBO_PREFIXES) {

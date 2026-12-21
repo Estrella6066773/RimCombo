@@ -1,9 +1,9 @@
-// Rim Combo 程序专属数据目录：放在程序所在文件夹下的 RimCombo/，方便整份拷走。
+// RimCombo 程序专属数据目录：放在程序所在文件夹下的 RimCombo/，方便整份拷走。
 //
 // 维护说明 · 联动
 //   comboStore、programSettings 都通过本模块取路径并读写 JSON。
 //   开发服务与预览服务的本机接口读写这里的文件。
-//   程序根目录取 tools/ 的上一级，也就是当前这份 Rim Combo 程序所在目录。
+//   程序根目录取 tools/ 的上一级，也就是当前这份 RimCombo 程序所在目录。
 //
 // 维护说明 · 易错
 //   不要把用户数据写到系统 AppData。游戏自己的 ModsConfig.xml 仍留在 RimWorld 配置目录。
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 
 const TOOLS_DIR = path.dirname(fileURLToPath(import.meta.url))
 
-/** 返回当前 Rim Combo 程序所在目录。 */
+/** 返回当前 RimCombo 程序所在目录。 */
 export function programRoot() {
   return path.resolve(TOOLS_DIR, '..')
 }

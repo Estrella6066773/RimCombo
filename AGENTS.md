@@ -1,6 +1,6 @@
-# Rim Combo 协作约定
+# RimCombo 协作约定
 
-本仓库是 Rim Combo（环世界模组组合管理器）的独立项目仓库。产品名统一写作 Rim Combo。issue 存放在 GitHub Issues（`Estrella6066773/RimDeck`），用 `gh` CLI 操作。
+本仓库是 RimCombo（环世界模组组合管理器）的独立项目仓库。产品名统一写作 RimCombo。issue 存放在 GitHub Issues（`Estrella6066773/RimCombo`），用 `gh` CLI 操作。
 
 ## 标签
 

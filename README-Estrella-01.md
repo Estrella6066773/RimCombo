@@ -1,10 +1,10 @@
-# RimGroup
+# RimCombo
 
 面向环世界（RimWorld）模组开发者的本地优先模组管理与启动工具。开发者本身也是玩家：**常规页面**负责日常启动、组合保存 / 切换 / 撤销、Mod 启用 / 排序 / 分组 / 设置，以及快速切换组合的语音入口；**开发者分组**（在「设置」启用「开发者模式」后显示）的「模组管理」工作台按模组组织「模组资料（About/）」与「创意工坊条目」两个内容模块，把游戏外的环境管理与开发期的资料、文案、图片和发布前检查放进同一个本地工具。本仓库是高保真网页原型（React + Vite + TypeScript）。
 
 定位边界：不做 mod 平台（不提供平台内搜索 / 下载 / 社区），不连接真实 Steam / 创意工坊，不接管 git 版本切换与本地版本回滚。常规页面使用**模拟数据**：不读取真实环世界目录，不连接 Steam / GOG、真实创意工坊或 git，不调用真实语音识别。开发者分组需在「设置」启用「开发者模式」后显示；其中的「模组资料」可选择本地模组文件夹直接读写 `About/` 资料（仅在本机浏览器内完成），「创意工坊」为独立草稿与模拟上传。
 
-> 课程交付材料（设计说明、测试记录、结论等）在 [HCI-Learning](https://github.com/Estrella6066773/HCI-Learning/tree/main/projects/final-project) 工作区维护；本仓库只放 RimGroup 程序本体与它的 issue。
+> 课程交付材料（设计说明、测试记录、结论等）在 [HCI-Learning](https://github.com/Estrella6066773/HCI-Learning/tree/main/projects/final-project) 工作区维护；本仓库只放 RimCombo 程序本体与它的 issue。
 
 ## 项目管理
 

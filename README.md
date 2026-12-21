@@ -1,10 +1,10 @@
-# Rim Combo
+# RimCombo
 
-Rim Combo 是环世界模组组合管理器。名称里的 Combo 取自「组合」。本工具面向玩家管理模组组合与启动，也面向模组开发者整理模组资料。本仓库是高保真网页原型（React + Vite + TypeScript）。
+RimCombo 是环世界模组组合管理器。名称里的 Combo 取自「组合」。本工具面向玩家管理模组组合与启动，也面向模组开发者整理模组资料。本仓库是高保真网页原型（React + Vite + TypeScript）。
 
 `npm run dev` 启动后会自动读取本机 RimWorld 配置：启用列表、加载顺序、游戏目录、本地 `Mods/` 与创意工坊模组名称、模组图标，以及 `Config/Mod_*.xml` 里的设置。普通模组名称与简介来自 `About/About.xml`；官方核心与扩展包名称与简介来自 `ExpansionDef`，并按界面语言读取内置译文。普通模组图标来自 `About/ModIcon`；官方核心与扩展包图标来自 `ExpansionDef` 的 `iconPath`。切换或保存组合时写回 `<activeMods>` 和改过的模组设置。「启动游戏」由开发服务在本机拉起 `RimWorld.exe`。生产构建仍默认以**模拟数据**运行；也可在「更改启动路径」中手动选择本机用户配置文件夹（需 Chromium / Edge）。不连接 Steam / GOG 账号，不调用真实语音识别。开发者分组需在「设置」启用「开发者模式」后显示；其中的「模组资料」可选择本地模组文件夹直接读写 `About/` 资料（仅在本机浏览器内完成），「创意工坊」为独立草稿与模拟上传。
 
-> 课程交付材料（设计说明、测试记录、结论等）在 [HCI-Learning](https://github.com/Estrella6066773/HCI-Learning/tree/main/projects/final-project) 工作区维护；本仓库只放 Rim Combo 程序本体与它的 issue。
+> 课程交付材料（设计说明、测试记录、结论等）在 [HCI-Learning](https://github.com/Estrella6066773/HCI-Learning/tree/main/projects/final-project) 工作区维护；本仓库只放 RimCombo 程序本体与它的 issue。
 
 ## 项目管理
 
@@ -22,11 +22,11 @@ npm run dev
 
 后续若做成客户端，可用 Tauri / Electron 打包这套网页前端，并把 `src/data.ts` 的模拟数据换成真实数据源。
 
-Rim Combo 自己的用户数据和配置写在程序目录下的 `RimCombo/`，做法接近 PCL2 把设置放在程序旁的 `PCL` 文件夹：拷走整个程序文件夹即可带走组合、界面设置和创意工坊草稿。游戏自己的 `ModsConfig.xml` 与 `Mod_*.xml` 仍留在 RimWorld 配置目录，由 Rim Combo 就地读写。
+RimCombo 自己的用户数据和配置写在程序目录下的 `RimCombo/`，做法接近 PCL2 把设置放在程序旁的 `PCL` 文件夹：拷走整个程序文件夹即可带走组合、界面设置和创意工坊草稿。游戏自己的 `ModsConfig.xml` 与 `Mod_*.xml` 仍留在 RimWorld 配置目录，由 RimCombo 就地读写。
 
 ### 导出本机游戏配置包（工具脚本）
 
-`tools/export-rimworld-config.mjs` 是 Node 脚本（无第三方依赖），读取本机 RimWorld 用户配置与模组元数据，整合为一个可导入 Rim Combo 的 JSON 配置包：
+`tools/export-rimworld-config.mjs` 是 Node 脚本（无第三方依赖），读取本机 RimWorld 用户配置与模组元数据，整合为一个可导入 RimCombo 的 JSON 配置包：
 
 ```bash
 node tools/export-rimworld-config.mjs [--config-dir <配置文件夹>] [--out <输出文件>]
@@ -36,8 +36,8 @@ npm run export:config
 
 - 自动定位 `%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios`，并通过 Steam 注册表与 `libraryfolders.vdf` 找到 RimWorld 安装目录（`Data/`、`Mods/`、`ModsFolders.xml` 及目录联接）与创意工坊 `294100` 目录；也可用 `--config-dir` / `--game-dir` / `--workshop-dir` / `--mods-dir` 指定。
 - 读取 `Config/ModsConfig.xml`（版本、扩展包、启用模组与加载顺序）、`Config/Mod_*.xml`（逐个映射到所属模组，含未启用模组与无法归属的残留文件）、`ModSettingsFrameworkMod_Settings.xml` 与 `HugsLib/ModSettings.xml` 共享设置，以及每个启用模组的 `About.xml` 元数据（名称、作者、版本、来源、创意工坊 ID、依赖）。
-- 配置包格式标识为 `rimdeck.config-package`（`formatVersion: 1`），包含 `game`（结构化配置与 `modsConfigXml` 原文）、`mods`（按加载顺序的启用模组）、`settings.files`（附带 `size` / `sha256` / 原始 XML 文本的设置文件）与 `settings.shared`；`duplicates` 记录本地与创意工坊同时存在的重复 packageId 及选定结果，`warnings` 列出无法归属的设置文件等异常。
-- 默认输出到 `exports/rimdeck-config-<时间戳>.rimdeck.json`（`exports/` 已加入 `.gitignore`）；也可用 `--name` / `--compact` / `--no-shared` 调整。脚本只读，不修改游戏文件，也不写回 mod 设置。
+- 配置包格式标识为 `rimcombo.config-package`（`formatVersion: 1`），包含 `game`（结构化配置与 `modsConfigXml` 原文）、`mods`（按加载顺序的启用模组）、`settings.files`（附带 `size` / `sha256` / 原始 XML 文本的设置文件）与 `settings.shared`；`duplicates` 记录本地与创意工坊同时存在的重复 packageId 及选定结果，`warnings` 列出无法归属的设置文件等异常。
+- 默认输出到 `exports/rimcombo-config-<时间戳>.rimcombo.json`（`exports/` 已加入 `.gitignore`）；也可用 `--name` / `--compact` / `--no-shared` 调整。脚本只读，不修改游戏文件，也不写回 mod 设置。
 
 ## 功能分区
 

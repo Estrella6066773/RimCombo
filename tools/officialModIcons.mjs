@@ -19,7 +19,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { decodeImage, parseDDSHeader } from 'dds-ktx-parser'
 
-const ICON_CACHE_DIR = path.join(os.tmpdir(), 'rimgroup-official-icons')
+const ICON_CACHE_DIR = path.join(os.tmpdir(), 'rimcombo-official-icons')
 const ICON_CACHE_SIZE = 128
 const LOOSE_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp']
 const ZIP_METHOD_STORE = 0

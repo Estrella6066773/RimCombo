@@ -144,19 +144,10 @@ const WORKSHOP_DRAFTS_STORAGE_KEY = 'rimcombo.workshopDrafts.v1'
 const DEVELOPER_MODE_STORAGE_KEY = 'rimcombo.developerMode.v1'
 const MOD_IMAGE_MODE_STORAGE_KEY = 'rimcombo.modImageMode.v1'
 const UI_LANGUAGE_STORAGE_KEY = 'rimcombo.uiLanguage.v1'
-const LEGACY_STORAGE_PREFIXES = ['rimgroup.', 'rimdeck.']
 
-/** 读取新存储键；没有新键时回退到 rimgroup / rimdeck 旧键，避免丢掉已保存的设置和组合。 */
+/** 读取保存的设置值。 */
 function readStoredValue(key: string): string | null {
-  const current = window.localStorage.getItem(key)
-  if (current !== null) return current
-  if (!key.startsWith('rimcombo.')) return null
-  const suffix = key.slice('rimcombo.'.length)
-  for (const prefix of LEGACY_STORAGE_PREFIXES) {
-    const legacy = window.localStorage.getItem(`${prefix}${suffix}`)
-    if (legacy !== null) return legacy
-  }
-  return null
+  return window.localStorage.getItem(key)
 }
 
 function readStoredLanguage(): string {
@@ -276,7 +267,7 @@ function nextGroupName(language: string, ...layouts: ModLayoutNode[][]): string 
   return copy.defaultGroupName(n)
 }
 
-/** 根组件保存界面语言，并把它交给整棵页面树。产品名在两种语言下都显示为 Rim Combo。 */
+/** 根组件保存界面语言，并把它交给整棵页面树。产品名在两种语言下都显示为 RimCombo。 */
 export default function App() {
   const [uiLanguage, setUiLanguage] = useState(readStoredLanguage)
   const [programBundle, setProgramBundle] = useState<ProgramDataBundle | null>(null)
