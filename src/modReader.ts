@@ -322,7 +322,7 @@ function parseAboutInfo(files: ModFile[], folderName: string, language = '简体
 
 // ---------- Keyed XML 与语言选择 ----------
 
-const LANGUAGE_FILES_RE = /^Languages\/([^/]+)\/Keyed\/.+\.xml$/i
+const LANGUAGE_FILES_RE = /(?:^|\/)Languages\/([^/]+)\/Keyed\/.+\.xml$/i
 
 /** 解析选项：language 为启动器界面语言，存在多个语言目录时按它挑选。 */
 export interface ParseModOptions {

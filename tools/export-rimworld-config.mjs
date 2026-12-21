@@ -19,6 +19,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { findOfficialModIcon, officialModIconAvailable } from './officialModIcons.mjs'
 import { localizeInstalledModMeta } from './officialModMeta.mjs'
+import { buildLiveSettingsTextInfo } from './modSettingsText.mjs'
 
 export const PACKAGE_FORMAT = 'rimdeck.config-package'
 export const PACKAGE_FORMAT_VERSION = 1
@@ -194,6 +195,8 @@ function parseModMetaXml(xml) {
     version: scalarText(root, 'modversion'),
     supportedVersions: listItems(root, 'supportedversions'),
     dependencies: [...new Set(dependencies)],
+    loadAfter: listItems(root, 'loadafter'),
+    loadBefore: listItems(root, 'loadbefore'),
     publishedFileId: scalarText(root, 'publishedfileid'),
   }
 }
@@ -380,6 +383,8 @@ function readModMetaFromFolder(folder, source, folderName) {
     version: parsed.version,
     supportedVersions: parsed.supportedVersions,
     dependencies: parsed.dependencies,
+    loadAfter: parsed.loadAfter,
+    loadBefore: parsed.loadBefore,
     source,
     folderName,
     folderPath: folder,
@@ -1298,15 +1303,27 @@ function collectLiveSettingsByPackage(options = {}) {
   return settingsByPackageFromFiles(pkg.settings.files)
 }
 
-function attachLiveSettings(mod, settingsByPackage) {
-  const info = settingsByPackage.get(String(mod.packageId ?? '').toLowerCase())
+function attachLiveSettings(mod, settingsByPackage, textInfo) {
+  const key = String(mod.packageId ?? '').toLowerCase()
+  const info = settingsByPackage.get(key)
+  const enriched = textInfo?.byPackage.get(key)
+  if (enriched?.isTranslation) {
+    return {
+      ...mod,
+      settings: [],
+      settingsSource: '',
+      isTranslation: true,
+      translationTargets: enriched.translationTargets,
+    }
+  }
   if (!info || info.settings.length === 0) {
     return { ...mod, settings: [], settingsSource: '' }
   }
   return {
     ...mod,
-    settings: info.settings,
+    settings: enriched?.settings ?? info.settings,
     settingsSource: info.files.join('、'),
+    ...(enriched?.translations?.length ? { translations: enriched.translations } : {}),
   }
 }
 
@@ -1405,6 +1422,30 @@ export function buildLiveGameSnapshot(options = {}) {
   const gameMajorVersion = (pkg.game.version.match(/^(\d+\.\d+)/) ?? [])[1] ?? ''
   const activeKeys = new Set(pkg.game.activeMods.map((id) => id.toLowerCase()))
   const settingsByPackage = settingsByPackageFromFiles(pkg.settings.files)
+  const language = opts.language || '简体中文'
+
+  // 设置文案解析需要全部已安装模组的元数据（含翻译模组）与本地模组文件夹。
+  const metaByPackage = new Map()
+  for (const [key, candidates] of catalog.byPackage) {
+    const meta = chooseMeta(candidates, gameMajorVersion)
+    if (meta) metaByPackage.set(key, meta)
+  }
+  const displayNameByPackage = new Map()
+  for (const active of pkg.mods) {
+    displayNameByPackage.set(active.packageId.toLowerCase(), active.name || active.packageId)
+  }
+  for (const [key, meta] of metaByPackage) {
+    if (!displayNameByPackage.has(key)) displayNameByPackage.set(key, meta.name || meta.packageId)
+  }
+  const textInfo = buildLiveSettingsTextInfo({
+    metaByPackage,
+    settingsByPackage,
+    uiLanguage: language,
+    gameMajorVersion,
+    modIdForPackage,
+    displayNameByPackage,
+  })
+
   const mods = []
   const seen = new Set()
 
@@ -1428,20 +1469,23 @@ export function buildLiveGameSnapshot(options = {}) {
           hasPreview: Boolean(findLiveModPreview(active.packageId)),
         },
         settingsByPackage,
+        textInfo,
       ),
     )
   }
 
   for (const [key, candidates] of catalog.byPackage) {
     if (seen.has(key) || activeKeys.has(key)) continue
-    const meta = localizeInstalledModMeta(
-      chooseMeta(candidates, gameMajorVersion),
-      opts.language || '简体中文',
-      gameDirs,
-    )
+    const meta = localizeInstalledModMeta(chooseMeta(candidates, gameMajorVersion), language, gameDirs)
     if (!meta) continue
     seen.add(key)
-    mods.push(attachLiveSettings(liveModFromMeta(meta, meta.packageId), settingsByPackage))
+    mods.push(
+      attachLiveSettings(
+        liveModFromMeta(meta, meta.packageId),
+        settingsByPackage,
+        textInfo,
+      ),
+    )
   }
 
   const installs = listLiveInstalls({ gameDirs })

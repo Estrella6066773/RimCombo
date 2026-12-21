@@ -25,7 +25,7 @@ import { parseSavedComboRecords, type SavedComboRecord } from './comboRecords'
 import { modIdForPackage, type LocalGameLoadResult, type LocalGameSession } from './localGame'
 import { settingKey } from './data'
 import { uiCopy } from './uiCopy'
-import type { Install, ModInfo, ModSource, SettingDef } from './types'
+import type { Install, ModInfo, ModSource, SettingDef, TranslationSource, TranslationTarget } from './types'
 
 interface LiveModRecord {
   id: string
@@ -40,6 +40,9 @@ interface LiveModRecord {
   hasPreview?: boolean
   settings?: SettingDef[]
   settingsSource?: string
+  isTranslation?: boolean
+  translations?: TranslationSource[]
+  translationTargets?: TranslationTarget[]
 }
 
 interface LiveGameSnapshot {
@@ -67,6 +70,9 @@ function toModInfo(record: LiveModRecord, language: string): ModInfo {
     description: record.description?.trim() ?? '',
     settings: record.settings ?? [],
     settingsSource: record.settingsSource || undefined,
+    isTranslation: record.isTranslation || undefined,
+    translations: record.translations?.length ? record.translations : undefined,
+    translationTargets: record.translationTargets?.length ? record.translationTargets : undefined,
     settingsNote:
       (record.settings?.length ?? 0) > 0
         ? undefined

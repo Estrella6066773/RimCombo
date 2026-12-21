@@ -227,7 +227,7 @@ export function ModImportDialog({
                                     className="tag-translated"
                                     title={copy.translationSourceDetail(s.translation.modName, s.translation.folderName, s.translation.files.join(copy.filesJoiner))}
                                   >
-                                    {copy.translatedFrom(s.translation.modName)}
+                                    {copy.translatedTag}
                                   </span>
                                 )}
                               </span>

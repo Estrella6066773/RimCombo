@@ -2339,8 +2339,17 @@ button {
 
 .setting-label {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+/* 勾选行左侧标签占满剩余宽度并允许换行，右侧勾选控件不被长文案或标签挤走。 */
+.setting-check-row .setting-label {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .setting-check-row {
@@ -2543,6 +2552,7 @@ button {
 }
 
 .tag-translated {
+  flex: 0 0 auto;
   background: #22323f;
   color: #b9d4ea;
   border: 1px solid #39536a;
@@ -2550,7 +2560,7 @@ button {
   padding: 0 6px;
   font-size: 11px;
   font-weight: 600;
-  margin-left: 4px;
+  line-height: 1.5;
   white-space: nowrap;
 }
 
@@ -3276,6 +3286,10 @@ button {
 }
 
 .import-setting-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
   font-weight: 600;
 }
 

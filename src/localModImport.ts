@@ -56,7 +56,7 @@ function isInterestingFile(path: string): boolean {
   return (
     /(^|\/)About\/About\.xml$/i.test(path) ||
     /(^|\/)Languages\/[^/]+\/About\.xml$/i.test(path) ||
-    /^Languages\/[^/]+\/Keyed\/.+\.xml$/i.test(path) ||
+    /(^|\/)Languages\/[^/]+\/Keyed\/.+\.xml$/i.test(path) ||
     /\.cs$/i.test(path)
   )
 }

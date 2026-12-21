@@ -483,7 +483,9 @@ function AppShell({
   const modById: Record<string, ModInfo> = Object.fromEntries(mods.map((m) => [m.id, m]))
   /** 「未启用」列的当前可见分组布局：过滤掉已启用 / 未知模组，空组自动移除。 */
   const disabledLayoutView = normalizeDisabledLayout(disabledLayout, config.enabled, mods)
-  const demoDevMods: DevMod[] = mods.map((m) => {
+  // 模组管理只控制与当前工作区关联的模组：演示工作区只列内置演示模组，
+  // 不能把模组库里的全部已安装模组（官方 / 创意工坊 / 本机 Mods）当成可编辑对象。
+  const demoDevMods: DevMod[] = MODS.map((m) => {
     const id = `demo:${m.id}`
     const saved = savedPackages[id] ?? { name: m.name, description: m.description }
     return {
@@ -3145,7 +3147,7 @@ function SettingControl({
           className="tag-translated"
           title={copy.translationSourceDetail(setting.translation.modName, setting.translation.folderName, setting.translation.files.join(copy.filesJoiner))}
         >
-          {copy.translatedFrom(setting.translation.modName)}
+          {copy.translatedTag}
         </span>
       )}
       {modifiedTag.mounted && (
