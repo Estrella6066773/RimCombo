@@ -3,12 +3,8 @@ import { createPortal } from 'react-dom'
 import { CheckToggle } from './controls'
 import { publishMetaFor } from './data'
 import { ModIcon } from './icons'
-import {
-    canUseLocalWorkspace,
-    isPackageDirty,
-    validatePngFile,
-    validateWorkshopImageFile,
-} from './localWorkspace'
+import { processPackageImage, processWorkshopImage } from './imageCompression'
+import { canUseLocalWorkspace, isPackageDirty } from './localWorkspace'
 import { MOTION, usePresence, usePresenceValue } from './motion'
 import { AnimatedSelect, FormError } from './motion.tsx'
 import { findUnsupportedBBCodeTags, renderBBCode, utf8ByteLength } from './bbcode'
@@ -170,6 +166,41 @@ function formatBytes(bytes: number): string {
     return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
+/** 图片卡片下的压缩结果说明：展示原图与处理后的大小、尺寸与格式。 */
+function compressionSummary(image: DevImage, copy: UiCopyDev): string {
+    const info = image.compression
+    if (!info) return ''
+    const verb = image.size < info.originalSize ? copy.autoCompressed : copy.autoConverted
+    const dims =
+        info.originalWidth === image.width && info.originalHeight === image.height
+            ? `${image.width}×${image.height}`
+            : `${info.originalWidth}×${info.originalHeight} → ${image.width}×${image.height}`
+    return copy.compressionSummary(
+        verb,
+        formatBytes(info.originalSize),
+        formatBytes(image.size),
+        dims,
+        info.format,
+    )
+}
+
+/** 压缩后按实际输出格式改用对应扩展名；未发生压缩时保留原文件名。 */
+function processedFileName(
+    originalName: string,
+    fallback: string,
+    mimeType: string,
+    compressed: boolean,
+): string {
+    const name = originalName || fallback
+    if (!compressed) return name
+    const dot = name.lastIndexOf('.')
+    const base = dot > 0 ? name.slice(0, dot) : name
+    if (mimeType === 'image/jpeg') return `${base}.jpg`
+    if (mimeType === 'image/gif') return `${base}.gif`
+    if (mimeType === 'image/png') return `${base}.png`
+    return name
+}
+
 // ---------------------------------------------------------------------------
 // 模组管理工作台：先选工作区与模组，再在模组的两个内容模块间切换
 // ---------------------------------------------------------------------------
@@ -260,7 +291,13 @@ function packageTutorial(copy: UiCopyDev) {
             },
             {
                 heading: copy.headingImageCheck,
-                items: [copy.imageCheckPng, copy.imageCheckSquare, copy.imageCheckPreview],
+                items: [
+                    copy.imageCheckPng,
+                    copy.imageCheckThreshold,
+                    copy.imageCheckSummary,
+                    copy.imageCheckSquare,
+                    copy.imageCheckPreview,
+                ],
             },
             {
                 heading: copy.headingSaveDraft,
@@ -323,6 +360,8 @@ function workshopTutorial(copy: UiCopyDev) {
                         {copy.workshopCoverAfter}
                     </>,
                     copy.workshopGallery,
+                    copy.workshopGalleryNoReencode,
+                    copy.workshopGalleryManage,
                 ],
             },
             {
@@ -595,6 +634,7 @@ function PackageModule({
     const tutorial = packageTutorial(copy)
     const [error, setError] = useState('')
     const [saving, setSaving] = useState(false)
+    const [processingImage, setProcessingImage] = useState<'icon' | 'cover' | null>(null)
     const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
     const iconInputRef = useRef<HTMLInputElement>(null)
     const coverInputRef = useRef<HTMLInputElement>(null)
@@ -605,21 +645,25 @@ function PackageModule({
     async function handleFile(kind: 'icon' | 'cover', file: File | undefined) {
         if (!file) return
         setError('')
+        setProcessingImage(kind)
         try {
-            const validated = await validatePngFile(file, kind, language)
-            const url = URL.createObjectURL(validated.blob)
+            const processed = await processPackageImage(file, kind, language)
+            const url = URL.createObjectURL(processed.blob)
             const image: DevImage = {
                 url,
                 fileName: kind === 'icon' ? 'ModIcon.png' : 'Preview.png',
-                size: validated.size,
-                width: validated.width,
-                height: validated.height,
+                size: processed.size,
+                width: processed.width,
+                height: processed.height,
                 staged: true,
-                pending: validated.blob,
+                pending: processed.blob,
+                compression: processed.compression,
             }
             onChange({ ...draft, [kind]: image })
         } catch (err) {
             setError((err as Error)?.message ?? copy.readImageFailed)
+        } finally {
+            setProcessingImage(null)
         }
     }
 
@@ -689,6 +733,14 @@ function PackageModule({
                                 <dd>
                                     {copy.newIcon(draft.icon.width, draft.icon.height)}
                                     {formatBytes(draft.icon.size)}
+                                    {draft.icon.compression && (
+                                        <>
+                                            <br />
+                                            <span className="muted small">
+                                                {compressionSummary(draft.icon, copy)}
+                                            </span>
+                                        </>
+                                    )}
                                 </dd>
                             </div>
                         )}
@@ -698,6 +750,14 @@ function PackageModule({
                                 <dd>
                                     {copy.newCover(draft.cover.width, draft.cover.height)}
                                     {formatBytes(draft.cover.size)}
+                                    {draft.cover.compression && (
+                                        <>
+                                            <br />
+                                            <span className="muted small">
+                                                {compressionSummary(draft.cover, copy)}
+                                            </span>
+                                        </>
+                                    )}
                                 </dd>
                             </div>
                         )}
@@ -720,6 +780,9 @@ function PackageModule({
     }
 
     const iconSquare = !draft.icon || draft.icon.width === draft.icon.height
+    const coverIsWidescreen =
+        !draft.cover ||
+        Math.abs(draft.cover.width / draft.cover.height - 16 / 9) <= 0.02
 
     return (
         <section className="panel studio-panel package-studio" aria-label={copy.packageAria(mod.name)}>
@@ -778,7 +841,7 @@ function PackageModule({
                         <input
                             ref={iconInputRef}
                             type="file"
-                            accept="image/png"
+                            accept="image/png,image/jpeg,image/webp"
                             hidden
                             onChange={(e) => {
                                 const file = e.target.files?.[0]
@@ -789,7 +852,7 @@ function PackageModule({
                         <input
                             ref={coverInputRef}
                             type="file"
-                            accept="image/png"
+                            accept="image/png,image/jpeg,image/webp"
                             hidden
                             onChange={(e) => {
                                 const file = e.target.files?.[0]
@@ -817,7 +880,7 @@ function PackageModule({
                                             type="button"
                                             className="btn btn-small"
                                             aria-label={copy.replaceIcon}
-                                            disabled={saving}
+                                            disabled={saving || processingImage !== null}
                                             onClick={() => iconInputRef.current?.click()}
                                         >
                                             {copy.replace}
@@ -829,7 +892,7 @@ function PackageModule({
                                     <button
                                         type="button"
                                         className="studio-tile-add"
-                                        disabled={saving}
+                                        disabled={saving || processingImage !== null}
                                         onClick={() => iconInputRef.current?.click()}
                                     >
                                         <span className="studio-tile-add-icon" aria-hidden="true">
@@ -861,7 +924,7 @@ function PackageModule({
                                             type="button"
                                             className="btn btn-small"
                                             aria-label={copy.replaceCover}
-                                            disabled={saving}
+                                            disabled={saving || processingImage !== null}
                                             onClick={() => coverInputRef.current?.click()}
                                         >
                                             {copy.replace}
@@ -873,7 +936,7 @@ function PackageModule({
                                     <button
                                         type="button"
                                         className="studio-tile-add"
-                                        disabled={saving}
+                                        disabled={saving || processingImage !== null}
                                         onClick={() => coverInputRef.current?.click()}
                                     >
                                         <span className="studio-tile-add-icon" aria-hidden="true">
@@ -884,6 +947,27 @@ function PackageModule({
                                 </li>
                             )}
                         </ul>
+                        {processingImage && (
+                            <p className="muted small studio-media-note">
+                                {copy.processingPackageImage}
+                            </p>
+                        )}
+                        {draft.icon?.compression && (
+                            <p className="small studio-media-note studio-media-ok">
+                                {copy.compressionLine(
+                                    copy.icon,
+                                    compressionSummary(draft.icon, copy),
+                                )}
+                            </p>
+                        )}
+                        {draft.cover?.compression && (
+                            <p className="small studio-media-note studio-media-ok">
+                                {copy.compressionLine(
+                                    copy.cover,
+                                    compressionSummary(draft.cover, copy),
+                                )}
+                            </p>
+                        )}
                         {!iconSquare && draft.icon && (
                             <p className="small studio-media-note studio-media-warn">
                                 {copy.iconNotSquare(draft.icon.width, draft.icon.height)}
@@ -896,31 +980,47 @@ function PackageModule({
                     <div className="studio-preview-head">
                         <div className="studio-preview-title">
                             <h3>{copy.inGamePreview}</h3>
+                            <span className="muted small">{copy.previewSubtitle}</span>
                         </div>
                     </div>
                     <div className="package-preview-frame">
-                        <div className="package-preview-hero">
-                            <ModIcon
-                                modId={mod.sourceId ?? mod.id}
-                                name={draft.name.trim() || mod.name}
-                                size={64}
-                                src={draft.icon?.url}
-                            />
-                            <div className="package-preview-info">
-                                <div className="package-preview-crumb">
-                                    RimWorld <span aria-hidden="true">›</span> {copy.modList}
-                                </div>
-                                <div className="package-preview-name">
-                                    {draft.name.trim() || copy.unnamedMod}
-                                </div>
-                                <div className="muted small">
-                                    v{mod.version} · {mod.author}
-                                </div>
+                        <div className="package-preview-cover">
+                            {draft.cover ? (
+                                <img
+                                    src={draft.cover.url}
+                                    alt={copy.previewCoverAlt(draft.name || mod.name)}
+                                />
+                            ) : (
+                                <span className="muted small">{copy.noCoverPreview}</span>
+                            )}
+                        </div>
+                        <div className="package-preview-body">
+                            <div className="package-preview-name">
+                                {draft.name.trim() || copy.unnamedMod}
+                            </div>
+                            <div className="muted small">
+                                v{mod.version} · {mod.author}
+                            </div>
+                            {!coverIsWidescreen && draft.cover && (
+                                <p className="small studio-media-note studio-media-warn">
+                                    {copy.coverNotWidescreen(draft.cover.width, draft.cover.height)}
+                                </p>
+                            )}
+                            <div className="package-preview-desc">
+                                <p>{draft.description.trim() || copy.emptyDescription}</p>
                             </div>
                         </div>
-                        <div className="package-preview-desc">
-                            <div className="package-preview-desc-head">{copy.description}</div>
-                            <p>{draft.description.trim() || copy.emptyDescription}</p>
+                    </div>
+                    <div className="package-preview-icon">
+                        <ModIcon
+                            modId={mod.sourceId ?? mod.id}
+                            name={draft.name.trim() || mod.name}
+                            size={40}
+                            src={draft.icon?.url}
+                        />
+                        <div className="package-preview-icon-text">
+                            <strong>{copy.previewIconTitle}</strong>
+                            <span className="muted small">{copy.previewIconNote}</span>
                         </div>
                     </div>
                 </section>
@@ -1182,6 +1282,7 @@ function WorkshopModule({
     /** 预览区当前展示的图片地址；为空时优先展示主预览图。 */
     const [selectedMediaUrl, setSelectedMediaUrl] = useState<string | null>(null)
     const [mediaError, setMediaError] = useState('')
+    const [mediaBusy, setMediaBusy] = useState(false)
     const coverInputRef = useRef<HTMLInputElement>(null)
     const galleryInputRef = useRef<HTMLInputElement>(null)
     const [upload, setUpload] = useState<{
@@ -1270,48 +1371,85 @@ function WorkshopModule({
     }
 
     // ---- 创意工坊图片管理：主预览图与额外预览图（仅在当前浏览器页面内预览，不上传） ----
+    /** 把处理后的图片交给创意工坊图片状态；需要时自动压缩到 Steam 的 1,000,000 字节限制以下。 */
+    async function makeWorkshopImage(
+        file: File,
+        role: 'cover' | 'gallery',
+        fallbackName: string,
+    ): Promise<DevImage> {
+        const processed = await processWorkshopImage(file, role, language)
+        return {
+            url: URL.createObjectURL(processed.blob),
+            fileName: processedFileName(
+                file.name,
+                fallbackName,
+                processed.mimeType,
+                !!processed.compression,
+            ),
+            size: processed.size,
+            width: processed.width,
+            height: processed.height,
+            staged: true,
+            compression: processed.compression,
+        }
+    }
+
     async function handleCoverFile(file: File | undefined) {
         if (!file) return
         setMediaError('')
+        setMediaBusy(true)
         try {
-            const validated = await validateWorkshopImageFile(file, 'cover', language)
-            const image: DevImage = {
-                url: URL.createObjectURL(validated.blob),
-                fileName: file.name || 'workshop-cover.png',
-                size: validated.size,
-                width: validated.width,
-                height: validated.height,
-                staged: true,
-            }
+            const image = await makeWorkshopImage(file, 'cover', 'workshop-cover.png')
             onMediaChange({ ...media, cover: image })
             setSelectedMediaUrl(null)
         } catch (err) {
             setMediaError((err as Error)?.message ?? copy.readImageFailed)
+        } finally {
+            setMediaBusy(false)
         }
     }
 
     async function handleGalleryFiles(files: File[]) {
         if (files.length === 0) return
         setMediaError('')
+        setMediaBusy(true)
         const added: DevImage[] = []
         const errors: string[] = []
-        for (const file of files) {
-            try {
-                const validated = await validateWorkshopImageFile(file, 'gallery', language)
-                added.push({
-                    url: URL.createObjectURL(validated.blob),
-                    fileName: file.name || 'workshop-preview.png',
-                    size: validated.size,
-                    width: validated.width,
-                    height: validated.height,
-                    staged: true,
-                })
-            } catch (err) {
-                errors.push(`${file.name}：${(err as Error)?.message ?? copy.readImageFailedShort}`)
+        try {
+            for (const file of files) {
+                try {
+                    added.push(await makeWorkshopImage(file, 'gallery', 'workshop-preview.png'))
+                } catch (err) {
+                    errors.push(`${file.name}：${(err as Error)?.message ?? copy.readImageFailedShort}`)
+                }
             }
+            if (added.length > 0) onMediaChange({ ...media, gallery: [...media.gallery, ...added] })
+            if (errors.length > 0) setMediaError(errors.join(' '))
+        } finally {
+            setMediaBusy(false)
         }
-        if (added.length > 0) onMediaChange({ ...media, gallery: [...media.gallery, ...added] })
-        if (errors.length > 0) setMediaError(errors.join(' '))
+    }
+
+    /** 复用模组资料里的 About/Preview.png；如果旧文件仍超过创意工坊上限，先按同样规则压缩。 */
+    async function handleUsePackageCover() {
+        if (!savedPackage.cover || mediaBusy) return
+        setMediaError('')
+        setMediaBusy(true)
+        try {
+            const response = await fetch(savedPackage.cover.url)
+            if (!response.ok) throw new Error(copy.readImageFailed)
+            const blob = await response.blob()
+            const file = new File([blob], savedPackage.cover.fileName || 'Preview.png', {
+                type: blob.type || 'image/png',
+            })
+            const image = await makeWorkshopImage(file, 'cover', 'Preview.png')
+            onMediaChange({ ...media, cover: image })
+            setSelectedMediaUrl(null)
+        } catch (err) {
+            setMediaError((err as Error)?.message ?? copy.readImageFailed)
+        } finally {
+            setMediaBusy(false)
+        }
     }
 
     function removeGalleryImage(url: string) {
@@ -1803,6 +1941,7 @@ function WorkshopModule({
                                             type="button"
                                             className="btn btn-small"
                                             aria-label={copy.replaceMainPreview}
+                                            disabled={mediaBusy}
                                             onClick={() => coverInputRef.current?.click()}
                                         >
                                             {copy.replace}
@@ -1813,13 +1952,9 @@ function WorkshopModule({
                                                     type="button"
                                                     className="btn btn-small"
                                                     title={copy.usePackageCoverTitle}
+                                                    disabled={mediaBusy}
                                                     onClick={() => {
-                                                        setMediaError('')
-                                                        onMediaChange({
-                                                            ...media,
-                                                            cover: savedPackage.cover,
-                                                        })
-                                                        setSelectedMediaUrl(null)
+                                                        void handleUsePackageCover()
                                                     }}
                                                 >
                                                     {copy.usePackageCover}
@@ -1846,6 +1981,7 @@ function WorkshopModule({
                                     <button
                                         type="button"
                                         className="studio-tile-add"
+                                        disabled={mediaBusy}
                                         onClick={() => coverInputRef.current?.click()}
                                     >
                                         <span className="studio-tile-add-icon" aria-hidden="true">
@@ -1911,6 +2047,7 @@ function WorkshopModule({
                                 <button
                                     type="button"
                                     className="studio-tile-add"
+                                    disabled={mediaBusy}
                                     onClick={() => galleryInputRef.current?.click()}
                                 >
                                     <span className="studio-tile-add-icon" aria-hidden="true">
@@ -1920,6 +2057,32 @@ function WorkshopModule({
                                 </button>
                             </li>
                         </ul>
+                        {mediaBusy && (
+                            <p className="muted small studio-media-note">
+                                {copy.processingWorkshopImage}
+                            </p>
+                        )}
+                        {media.cover?.compression && (
+                            <p className="small studio-media-note studio-media-ok">
+                                {copy.compressionLine(
+                                    copy.mainPreview,
+                                    compressionSummary(media.cover, copy),
+                                )}
+                            </p>
+                        )}
+                        {media.gallery.map((image) =>
+                            image.compression ? (
+                                <p
+                                    key={`compression-${image.url}`}
+                                    className="small studio-media-note studio-media-ok"
+                                >
+                                    {copy.compressionLine(
+                                        image.fileName,
+                                        compressionSummary(image, copy),
+                                    )}
+                                </p>
+                            ) : null,
+                        )}
                         {media.cover &&
                             (coverIssues.length === 0 ? (
                                 <p className="muted small studio-media-note studio-media-ok">

@@ -4734,6 +4734,15 @@ button {
   border-color: var(--line-strong);
 }
 
+/* 封面按游戏内 16:9 完整显示，不裁切内容。 */
+.studio-tile.is-cover .studio-tile-thumb {
+  aspect-ratio: 16 / 9;
+}
+
+.studio-tile.is-cover .studio-tile-thumb img {
+  object-fit: contain;
+}
+
 .studio-tile-thumb {
   position: relative;
   aspect-ratio: 16 / 10;
@@ -4896,7 +4905,7 @@ button {
   font-size: 14px;
 }
 
-/* 模组资料右栏：游戏内模组列表信息预览 */
+/* 模组资料右栏：游戏内模组详情预览（封面 16:9、标题与简介） */
 .package-preview-frame {
   display: flex;
   flex-direction: column;
@@ -4905,25 +4914,29 @@ button {
   background: var(--info-box-face);
 }
 
-.package-preview-hero {
+.package-preview-cover {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
   border-bottom: 1px solid var(--line);
-  background: var(--surface-soft);
+  background: var(--surface-inset);
+  overflow: hidden;
 }
 
-.package-preview-info {
-  min-width: 0;
+.package-preview-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.package-preview-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-}
-
-.package-preview-crumb {
-  color: var(--muted);
-  font-size: 12px;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px;
 }
 
 .package-preview-name {
@@ -4935,14 +4948,9 @@ button {
 }
 
 .package-preview-desc {
-  padding: 10px 12px;
-}
-
-.package-preview-desc-head {
-  margin-bottom: 4px;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 650;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
 }
 
 .package-preview-desc p {
@@ -4952,6 +4960,29 @@ button {
   line-height: 1.65;
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+
+/* 右栏底部：说明 ModIcon 的实际使用位置，不混入模组详情预览。 */
+.package-preview-icon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: var(--info-box-border-w) solid var(--info-box-border);
+  background: var(--surface-soft);
+}
+
+.package-preview-icon-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.package-preview-icon-text strong {
+  color: var(--ink);
+  font-size: 13px;
 }
 
 .workshop-seg {

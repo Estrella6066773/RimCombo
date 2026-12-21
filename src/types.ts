@@ -125,6 +125,17 @@ export interface Install {
 }
 
 /**
+ * 图片自动压缩 / 转换前后的对比信息，用于图片卡片与创意工坊的说明行。
+ */
+export interface DevImageCompression {
+  originalSize: number
+  originalWidth: number
+  originalHeight: number
+  /** 自动处理后的输出格式：PNG / JPEG / GIF。 */
+  format: string
+}
+
+/**
  * 模组包内的图片素材（About/ModIcon.png 或 About/Preview.png）。
  * 本地工作区从磁盘读取；演示工作区仅存在于当前页面。
  */
@@ -137,6 +148,8 @@ export interface DevImage {
   /** 本次新选择、尚未保存到工作区的图片（pending 为待写入的 PNG 数据）。 */
   staged?: boolean
   pending?: Blob
+  /** 选择图片时发生自动压缩或格式转换才记录。 */
+  compression?: DevImageCompression
 }
 
 /**

@@ -11,6 +11,7 @@
 // 维护说明 · 易错
 //   未传 language 时按简体中文报错。写回 About.xml 只替换 name 与 description。
 
+import { sniffImageType } from './imageCompression'
 import { descriptionTextFromXml, normalizeDescription } from './modReader'
 import { uiCopyDev } from './uiCopyDev'
 import type { DevImage, DevPackage } from './types'
@@ -69,7 +70,6 @@ const ICON_FILE = 'ModIcon.png'
 const COVER_FILE = 'Preview.png'
 const ABOUT_FILE = 'About.xml'
 
-const ICON_MAX_BYTES = 2 * 1024 * 1024
 const COVER_MAX_BYTES = 8 * 1024 * 1024
 
 const SKIP_DIRS = new Set([
@@ -97,21 +97,15 @@ export function canUseLocalWorkspace(): boolean {
   return typeof window !== 'undefined' && 'showDirectoryPicker' in window
 }
 
-function isImagePng(bytes: Uint8Array): boolean {
-  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
-  return sig.every((b, i) => bytes[i] === b)
-}
-
 function imageDimensions(
   url: string,
-  invalidMessage: string,
-  invalidSizeMessage: string,
+  invalidMessage = '无法读取图片，请确认文件是有效的图片。',
 ): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => {
       if (!img.naturalWidth || !img.naturalHeight) {
-        reject(new Error(invalidSizeMessage))
+        reject(new Error('图片尺寸无效。'))
         return
       }
       resolve({ width: img.naturalWidth, height: img.naturalHeight })
@@ -119,85 +113,6 @@ function imageDimensions(
     img.onerror = () => reject(new Error(invalidMessage))
     img.src = url
   })
-}
-
-/** 校验用户选择的图片：只接受 PNG，并检查体积与像素尺寸。 */
-export async function validatePngFile(
-  file: File,
-  kind: 'icon' | 'cover',
-  language = '简体中文',
-): Promise<{ blob: Blob; width: number; height: number; size: number }> {
-  const copy = uiCopyDev(language)
-  const maxBytes = kind === 'icon' ? ICON_MAX_BYTES : COVER_MAX_BYTES
-  if (file.type && file.type !== 'image/png') {
-    throw new Error(copy.pngOnly)
-  }
-  if (file.size === 0) throw new Error(copy.emptyPng)
-  if (file.size > maxBytes) {
-    throw new Error(
-      copy.imageTooLarge(
-        kind === 'icon' ? copy.imageKindIcon : copy.imageKindCover,
-        Math.round(maxBytes / 1024 / 1024),
-        (file.size / 1024 / 1024).toFixed(1),
-      ),
-    )
-  }
-  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer())
-  if (!isImagePng(head)) throw new Error(copy.invalidPng)
-  const url = URL.createObjectURL(file)
-  try {
-    const { width, height } = await imageDimensions(url, copy.invalidPngRead, copy.invalidImageSize)
-    return { blob: new Blob([file], { type: 'image/png' }), width, height, size: file.size }
-  } finally {
-    URL.revokeObjectURL(url)
-  }
-}
-
-/** Steam 创意工坊主预览图与额外预览图的共同限制：单张必须小于 1 MB。 */
-export const WORKSHOP_IMAGE_MAX_BYTES = 1024 * 1024
-
-const WORKSHOP_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif'])
-const WORKSHOP_COVER_TYPES = new Set(['image/png', 'image/jpeg'])
-
-function workshopImageType(file: File): string {
-  if (file.type) return file.type
-  const name = file.name.toLowerCase()
-  if (name.endsWith('.png')) return 'image/png'
-  if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg'
-  if (name.endsWith('.gif')) return 'image/gif'
-  return ''
-}
-
-/**
- * 校验创意工坊图片：Steam 接受 PNG / JPG / GIF，单张须小于 1MB。
- * 主预览图还要注意尺寸（建议 1024×1024 正方形，至少 512×512）；
- * 尺寸不符合推荐规格时不阻止选择，而是在图片管理里给出提示。
- */
-export async function validateWorkshopImageFile(
-  file: File,
-  role: 'cover' | 'gallery',
-  language = '简体中文',
-): Promise<{ blob: Blob; width: number; height: number; size: number }> {
-  const copy = uiCopyDev(language)
-  if (file.size === 0) throw new Error(copy.emptyImage)
-  if (file.size >= WORKSHOP_IMAGE_MAX_BYTES) {
-    throw new Error(copy.workshopImageTooLarge(formatMb(file.size)))
-  }
-  const type = workshopImageType(file)
-  if (!WORKSHOP_IMAGE_TYPES.has(type) || (role === 'cover' && !WORKSHOP_COVER_TYPES.has(type))) {
-    throw new Error(role === 'cover' ? copy.workshopCoverType : copy.workshopGalleryType)
-  }
-  const url = URL.createObjectURL(file)
-  try {
-    const { width, height } = await imageDimensions(url, copy.invalidWorkshopImage, copy.invalidImageSize)
-    return { blob: new Blob([file], { type }), width, height, size: file.size }
-  } finally {
-    URL.revokeObjectURL(url)
-  }
-}
-
-function formatMb(bytes: number): string {
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
 function listEntries(dir: DevDirHandle): Promise<(DevDirHandle | DevFileHandle)[]> {
@@ -269,15 +184,11 @@ async function readImageAsset(
   try {
     const file = await entry.getFile()
     if (file.size > COVER_MAX_BYTES) return undefined
-    const head = new Uint8Array(await file.slice(0, 8).arrayBuffer())
-    if (!isImagePng(head)) return undefined
+    const head = new Uint8Array(await file.slice(0, 12).arrayBuffer())
+    if (!sniffImageType(head)) return undefined
     const url = URL.createObjectURL(file)
     try {
-      const { width, height } = await imageDimensions(
-        url,
-        '无法读取图片，请确认文件是有效的 PNG。',
-        '图片尺寸无效。',
-      )
+      const { width, height } = await imageDimensions(url)
       return { url, fileName: target, size: file.size, width, height }
     } catch {
       URL.revokeObjectURL(url)
