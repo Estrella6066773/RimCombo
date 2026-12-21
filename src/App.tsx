@@ -1,7 +1,7 @@
 import {
+  useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type DragEvent as ReactDragEvent,
@@ -102,12 +102,7 @@ import {
   renameGroupInLayout,
 } from './modGroups'
 import { MOTION, usePresence, usePresenceValue, waitMs } from './motion'
-import {
-  AnimatedDetails,
-  AnimatedSelect,
-  FormError,
-  type DetailsPhase,
-} from './motion.tsx'
+import { AnimatedDetails, AnimatedSelect, FormError } from './motion.tsx'
 import { VoicePanel } from './VoicePanel'
 import {
   modSourceLabel,
@@ -233,6 +228,44 @@ function normalizeDisabledLayout(
   return out
 }
 
+/**
+ * 判断指针是否落在元素当前可见文字的字形上。
+ *
+ * 维护说明 · 联动
+ *   模组卡片简介用它决定要不要弹出全文浮层。简介段落本身是整行宽的盒子，空白处也会接到鼠标事件。
+ *
+ * 维护说明 · 易错
+ *   行钳制会把超出的文字裁掉，命中检测只认简介盒子里看得见的文字行框。
+ *   不要用插入点判断：指针停在行尾空白时，浏览器会把插入点吸到行尾。
+ */
+function pointerHitsVisibleText(el: HTMLElement, clientX: number, clientY: number): boolean {
+  const box = el.getBoundingClientRect()
+  if (clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom) {
+    return false
+  }
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  const range = el.ownerDocument.createRange()
+  let node = walker.nextNode()
+  while (node) {
+    range.selectNodeContents(node)
+    for (const rect of range.getClientRects()) {
+      if (rect.width <= 0 || rect.height <= 0) continue
+      if (
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom &&
+        clientY >= box.top &&
+        clientY <= box.bottom
+      ) {
+        return true
+      }
+    }
+    node = walker.nextNode()
+  }
+  return false
+}
+
 /** 生成不重复的默认分组名：组 1、组 2……（两列的组名一起避让）。 */
 function nextGroupName(language: string, ...layouts: ModLayoutNode[][]): string {
   const copy = uiCopy(language)
@@ -243,7 +276,7 @@ function nextGroupName(language: string, ...layouts: ModLayoutNode[][]): string 
   return copy.defaultGroupName(n)
 }
 
-/** 根组件保存界面语言，并把它交给整棵页面树。中文品牌名是环组，英文品牌名是 RimCombo。 */
+/** 根组件保存界面语言，并把它交给整棵页面树。产品名在两种语言下都显示为 Rim Combo。 */
 export default function App() {
   const [uiLanguage, setUiLanguage] = useState(readStoredLanguage)
   const [programBundle, setProgramBundle] = useState<ProgramDataBundle | null>(null)
@@ -2058,6 +2091,11 @@ function ModsPage({
   const [comboMenuOpen, setComboMenuOpen] = useState(false)
   const comboMenuPresence = usePresence(comboMenuOpen, MOTION.dur3)
   const comboMenuRef = useRef<HTMLDivElement>(null)
+  /** 当前打开 Mod 设置弹窗的目标模组；null 表示弹窗关闭。 */
+  const [settingsModId, setSettingsModId] = useState<string | null>(null)
+  const settingsTarget = settingsModId ? (byId[settingsModId] ?? null) : null
+  const settingsPresence = usePresenceValue(settingsTarget, MOTION.dur5)
+  const closeSettingsDialog = useCallback(() => setSettingsModId(null), [])
   /** 文本被省略号截断时，鼠标悬浮在对应部分上显示完整内容的浮层。 */
   const [hoverTip, setHoverTip] = useState<{
     text: string
@@ -2121,6 +2159,22 @@ function ModsPage({
     } else {
       setHoverTip({ text, left, maxWidth, top: rect.bottom + 6 })
     }
+  }
+
+  /**
+   * 简介只在指针落在可见文字上时展开全文。
+   * 指针仍在简介盒子里、但离开文字时，按离开文本同样延迟收起，方便移入浮层。
+   */
+  function syncDescHoverTip(e: ReactMouseEvent<HTMLElement>, text: string) {
+    if (!pointerHitsVisibleText(e.currentTarget, e.clientX, e.clientY)) {
+      if (hoverTip) scheduleHideHoverTip()
+      return
+    }
+    if (hoverTip?.text === text) {
+      cancelHoverTipHide()
+      return
+    }
+    showHoverTip(e, text)
   }
 
   /** 离开被截断的文本后稍作延迟再收起，留出让鼠标移入浮层滚动查看长文的时间。 */
@@ -2387,7 +2441,8 @@ function ModsPage({
             </div>
             <p
               className="muted small mod-desc"
-              onMouseEnter={(e) => showHoverTip(e, descriptionText)}
+              onMouseEnter={(e) => syncDescHoverTip(e, descriptionText)}
+              onMouseMove={(e) => syncDescHoverTip(e, descriptionText)}
               onMouseLeave={scheduleHideHoverTip}
             >
               {descriptionText}
@@ -2412,10 +2467,12 @@ function ModsPage({
             mod={mod}
             config={config}
             mods={mods}
-            onSetting={onSetting}
             showHoverTip={showHoverTip}
             scheduleHideHoverTip={scheduleHideHoverTip}
-            hideHoverTip={hideHoverTip}
+            onOpenSettings={() => {
+              hideHoverTip()
+              setSettingsModId(id)
+            }}
             isEnabled={isEnabled}
             canMoveUp={siblingIndex > 0}
             canMoveDown={siblingIndex < siblingCount - 1}
@@ -2740,6 +2797,23 @@ function ModsPage({
           </div>,
           document.body,
         )}
+
+      {settingsPresence.mounted &&
+        settingsPresence.value &&
+        createPortal(
+          <ModSettingsDialog
+            mod={settingsPresence.value}
+            config={config}
+            mods={mods}
+            onSetting={onSetting}
+            showHoverTip={showHoverTip}
+            scheduleHideHoverTip={scheduleHideHoverTip}
+            hideHoverTip={hideHoverTip}
+            closing={settingsPresence.closing}
+            onClose={closeSettingsDialog}
+          />,
+          document.body,
+        )}
     </div>
   )
 }
@@ -2748,10 +2822,9 @@ function ModCardControls({
   mod,
   config,
   mods,
-  onSetting,
   showHoverTip,
   scheduleHideHoverTip,
-  hideHoverTip,
+  onOpenSettings,
   isEnabled,
   canMoveUp,
   canMoveDown,
@@ -2762,10 +2835,9 @@ function ModCardControls({
   mod: ModInfo
   config: ConfigState
   mods: ModInfo[]
-  onSetting: (key: string, value: string) => void
   showHoverTip: (e: ReactMouseEvent<HTMLElement>, text: string, force?: boolean) => void
   scheduleHideHoverTip: () => void
-  hideHoverTip: () => void
+  onOpenSettings: () => void
   isEnabled: boolean
   canMoveUp: boolean
   canMoveDown: boolean
@@ -2774,101 +2846,17 @@ function ModCardControls({
   onToggle: () => void
 }) {
   const copy = useUiCopy()
-  const [phase, setPhase] = useState<DetailsPhase>('closed')
-  const controlsRef = useRef<HTMLDivElement>(null)
-  const actionsRef = useRef<HTMLDivElement>(null)
-  // 展开/收起时按钮的纵向移动由卡片底部高度动画带动（按钮绝对定位贴住控件行底边），
-  // 这里只补一段横向位移，使按钮从设置按钮右侧平滑滑到右对齐或反向滑回。
-  const openFromLeftRef = useRef<number | null>(null)
-  const closeDeltaXRef = useRef<number | null>(null)
-  const actionAnimRef = useRef<Animation | null>(null)
-
-  const measureButtonsLeft = (actions: HTMLElement) =>
-    actions.querySelector('button')?.getBoundingClientRect().left ?? null
-
-  function handlePhaseChange(next: DetailsPhase) {
-    if (next !== 'closed') {
-      // 收起途中再次展开时，先取消残留动画，按当前实际布局重新测量起点。
-      actionAnimRef.current?.cancel()
-      actionAnimRef.current = null
-    }
-    const controls = controlsRef.current
-    const actions = actionsRef.current
-    if (!controls || !actions) {
-      setPhase(next)
-      return
-    }
-    if (next === 'open') {
-      const left = measureButtonsLeft(actions)
-      openFromLeftRef.current = left
-    } else if (next === 'closing') {
-      const controlsRect = controls.getBoundingClientRect()
-      const controlsStyle = getComputedStyle(controls)
-      const actionsRect = actions.getBoundingClientRect()
-      const colGap = parseFloat(controlsStyle.columnGap) || 0
-      const settingsWidth =
-        parseFloat(controlsStyle.getPropertyValue('--mod-settings-w')) || 68
-      // 收起后按钮回到设置按钮右侧同一排；高度收缩由 padding-bottom 过渡带动。
-      const targetLeft = controlsRect.left + settingsWidth + colGap
-      closeDeltaXRef.current = targetLeft - actionsRect.left
-    }
-    setPhase(next)
-  }
-
-  useLayoutEffect(() => {
-    const actions = actionsRef.current
-    if (!actions) return
-    if (phase === 'closed') {
-      const anim = actionAnimRef.current
-      actionAnimRef.current = null
-      anim?.cancel()
-      openFromLeftRef.current = null
-      closeDeltaXRef.current = null
-      return
-    }
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-    const duration = waitMs(MOTION.dur3)
-    const easing = 'cubic-bezier(0.25, 0.46, 0.45, 0.94)'
-    if (phase === 'open') {
-      const fromLeft = openFromLeftRef.current
-      openFromLeftRef.current = null
-      const nowLeft = measureButtonsLeft(actions)
-      if (fromLeft === null || nowLeft === null) return
-      const dx = fromLeft - nowLeft
-      if (Math.abs(dx) < 0.5) return
-      actionAnimRef.current = actions.animate(
-        [{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0px)' }],
-        { duration, easing },
-      )
-    } else if (phase === 'closing') {
-      const dx = closeDeltaXRef.current
-      closeDeltaXRef.current = null
-      if (dx === null || Math.abs(dx) < 0.5) return
-      actionAnimRef.current = actions.animate(
-        [{ transform: 'translateX(0px)' }, { transform: `translateX(${dx}px)` }],
-        { duration, easing, fill: 'forwards' },
-      )
-    }
-  }, [phase])
-
-  const stacked = phase !== 'closed' && mod.settings.length > 0
-  const controlsClass = `mod-controls${phase === 'open' && mod.settings.length > 0 ? ' is-settings-open' : ''}${
-    stacked ? ' is-settings-stacked' : ''
-  }`
-
   return (
-    <div className={controlsClass} ref={controlsRef}>
+    <div className="mod-controls">
       <ModSettingsSection
         mod={mod}
         config={config}
         mods={mods}
-        onSetting={onSetting}
         showHoverTip={showHoverTip}
         scheduleHideHoverTip={scheduleHideHoverTip}
-        hideHoverTip={hideHoverTip}
-        onPhaseChange={handlePhaseChange}
+        onOpenSettings={onOpenSettings}
       />
-      <div className="mod-actions" ref={actionsRef}>
+      <div className="mod-actions">
         <button
           type="button"
           className="btn btn-small"
@@ -2903,20 +2891,16 @@ function ModSettingsSection({
   mod,
   config,
   mods,
-  onSetting,
   showHoverTip,
   scheduleHideHoverTip,
-  hideHoverTip,
-  onPhaseChange,
+  onOpenSettings,
 }: {
   mod: ModInfo
   config: ConfigState
   mods: ModInfo[]
-  onSetting: (key: string, value: string) => void
   showHoverTip: (e: ReactMouseEvent<HTMLElement>, text: string, force?: boolean) => void
   scheduleHideHoverTip: () => void
-  hideHoverTip: () => void
-  onPhaseChange?: (phase: DetailsPhase) => void
+  onOpenSettings: () => void
 }) {
   const copy = useUiCopy()
   // 没有设置项时保留同尺寸按钮「无设置项」，使上移、下移、启停按钮对齐。
@@ -2942,75 +2926,167 @@ function ModSettingsSection({
     const value = config.settings[settingKey(mod.id, s.key)] ?? s.defaultValue
     if (isModifiedSetting(mod.id, s.key, value, mods)) modifiedCount++
   }
+  const modifiedLabel = modifiedCount > 0 ? copy.modifiedCount(modifiedCount) : ''
 
   return (
-    <AnimatedDetails
+    <button
+      type="button"
       className="mod-settings"
-      onPhaseChange={onPhaseChange}
-      summary={
-        <>
-          {copy.settings}
-          {modifiedCount > 0 && (
-            <span
-              className="mod-settings-dot"
-              role="img"
-              aria-label={copy.modifiedCount(modifiedCount)}
-              title={copy.modifiedCount(modifiedCount)}
-            />
-          )}
-        </>
-      }
+      aria-haspopup="dialog"
+      aria-label={`${mod.name} ${copy.settings}${modifiedLabel ? ` · ${modifiedLabel}` : ''}`}
+      onClick={onOpenSettings}
     >
-      <div className="settings-grid">
-        {mod.settings.map((setting) => {
-          const key = settingKey(mod.id, setting.key)
-          const value = config.settings[key] ?? setting.defaultValue
-          const modified = isModifiedSetting(mod.id, setting.key, value, mods)
-          let enabled = true
-          if (setting.showWhen) {
-            const depKey = settingKey(mod.id, setting.showWhen.key)
-            const depSetting = mod.settings.find((s) => s.key === setting.showWhen!.key)
-            const depValue = config.settings[depKey] ?? depSetting?.defaultValue ?? ''
-            enabled = depValue === setting.showWhen.value
-          }
-          return (
-            <SettingControl
-              key={setting.key}
-              settingKey={key}
-              setting={setting}
-              value={value}
-              modified={modified}
-              enabled={enabled && !setting.readOnly}
-              showHoverTip={showHoverTip}
-              scheduleHideHoverTip={scheduleHideHoverTip}
-              hideHoverTip={hideHoverTip}
-              onChange={onSetting}
-            />
-          )
-        })}
-      </div>
-      {mod.translations && mod.translations.length > 0 && (
-        <div className="settings-translation small">
-          <strong>{copy.translationSource}</strong>
-          {mod.translations.map((t) => (
-            <div key={`${t.folderName}-${t.packageId ?? t.modName}`} className="translation-source-item">
-              <span>
-                {t.modName}
-                {copy.translationMeta(t.author, t.folderName, t.language)}
-              </span>
-              <span className="translation-files">
-                <code>{t.files.join(copy.filesJoiner)}</code>
-              </span>
-            </div>
-          ))}
+      {copy.settings}
+      {modifiedCount > 0 && (
+        <span
+          className="mod-settings-dot"
+          role="img"
+          aria-label={modifiedLabel}
+          title={modifiedLabel}
+        />
+      )}
+    </button>
+  )
+}
+
+/** Mod 设置弹窗：把原先在卡片内展开的设置项集中到独立滚动面板，卡片布局保持固定。 */
+function ModSettingsDialog({
+  mod,
+  config,
+  mods,
+  onSetting,
+  showHoverTip,
+  scheduleHideHoverTip,
+  hideHoverTip,
+  closing,
+  onClose,
+}: {
+  mod: ModInfo
+  config: ConfigState
+  mods: ModInfo[]
+  onSetting: (key: string, value: string) => void
+  showHoverTip: (e: ReactMouseEvent<HTMLElement>, text: string, force?: boolean) => void
+  scheduleHideHoverTip: () => void
+  hideHoverTip: () => void
+  closing: boolean
+  onClose: () => void
+}) {
+  const copy = useUiCopy()
+  const titleId = useId()
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    closeRef.current?.focus()
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      if (previousFocusRef.current?.isConnected) previousFocusRef.current.focus()
+    }
+  }, [onClose])
+
+  let modifiedCount = 0
+  for (const s of mod.settings) {
+    const value = config.settings[settingKey(mod.id, s.key)] ?? s.defaultValue
+    if (isModifiedSetting(mod.id, s.key, value, mods)) modifiedCount++
+  }
+
+  return (
+    <div
+      className={`modal-backdrop${closing ? ' is-closing' : ''}`}
+      role="presentation"
+      onClick={onClose}
+    >
+      <div
+        className="modal mod-settings-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mod-settings-modal-head">
+          <div className="mod-settings-modal-title">
+            <div className="eyebrow">{copy.settings}</div>
+            <h2 id={titleId}>{mod.name}</h2>
+            {modifiedCount > 0 && (
+              <p className="mod-settings-modal-count muted small">
+                {copy.modifiedCount(modifiedCount)}
+              </p>
+            )}
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            className="btn btn-small mod-settings-modal-close"
+            onClick={onClose}
+          >
+            {copy.close}
+          </button>
         </div>
-      )}
-      {mod.settingsSource && (
-        <p className="settings-source muted small">
-          {copy.readFrom}<code>{mod.settingsSource}</code>
-        </p>
-      )}
-    </AnimatedDetails>
+        <div className="mod-settings-modal-body">
+          <div className="settings-grid">
+            {mod.settings.map((setting) => {
+              const key = settingKey(mod.id, setting.key)
+              const value = config.settings[key] ?? setting.defaultValue
+              const modified = isModifiedSetting(mod.id, setting.key, value, mods)
+              let enabled = true
+              if (setting.showWhen) {
+                const depKey = settingKey(mod.id, setting.showWhen.key)
+                const depSetting = mod.settings.find((s) => s.key === setting.showWhen!.key)
+                const depValue = config.settings[depKey] ?? depSetting?.defaultValue ?? ''
+                enabled = depValue === setting.showWhen.value
+              }
+              return (
+                <SettingControl
+                  key={setting.key}
+                  settingKey={key}
+                  setting={setting}
+                  value={value}
+                  modified={modified}
+                  enabled={enabled && !setting.readOnly}
+                  showHoverTip={showHoverTip}
+                  scheduleHideHoverTip={scheduleHideHoverTip}
+                  hideHoverTip={hideHoverTip}
+                  onChange={onSetting}
+                />
+              )
+            })}
+          </div>
+          {mod.translations && mod.translations.length > 0 && (
+            <div className="settings-translation small">
+              <strong>{copy.translationSource}</strong>
+              {mod.translations.map((t) => (
+                <div
+                  key={`${t.folderName}-${t.packageId ?? t.modName}`}
+                  className="translation-source-item"
+                >
+                  <span>
+                    {t.modName}
+                    {copy.translationMeta(t.author, t.folderName, t.language)}
+                  </span>
+                  <span className="translation-files">
+                    <code>{t.files.join(copy.filesJoiner)}</code>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {mod.settingsSource && (
+            <p className="settings-source muted small">
+              {copy.readFrom}
+              <code>{mod.settingsSource}</code>
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
   )
 }
 

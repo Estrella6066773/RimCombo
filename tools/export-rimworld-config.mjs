@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 导出本机 RimWorld 游戏配置为可导入的「配置包」（环组 / RimCombo config package）。
+// 导出本机 RimWorld 游戏配置为可导入的「配置包」（Rim Combo config package）。
 //
 // 读取内容：
 //   1. 用户配置目录下的 Config/ModsConfig.xml：游戏版本、启用模组与加载顺序、已安装扩展包；
@@ -8,7 +8,7 @@
 //   4. 模组元数据：官方 Data/（核心与 DLC）、游戏 Mods/（含 ModsFolders.xml 中的额外目录、
 //      以及目录联接 / 符号链接）、Steam 创意工坊 294100 目录下的 About/About.xml。
 //
-// 输出一个 UTF-8 JSON 文件（默认 exports/<时间戳>.rimdeck.json），可被环组导入端解析。
+// 输出一个 UTF-8 JSON 文件（默认 exports/<时间戳>.rimdeck.json），可被 Rim Combo 导入端解析。
 // 只读取用户配置目录与模组元数据，不修改任何游戏文件；不写入 mod 设置。
 
 import crypto from 'node:crypto'
@@ -722,7 +722,7 @@ function parseCliArgs(argv) {
 function printHelp() {
   console.log(`用法：node tools/export-rimworld-config.mjs [选项]
 
-读取本机 RimWorld 游戏配置，整合为可导入环组的 JSON 配置包。
+读取本机 RimWorld 游戏配置，整合为可导入 Rim Combo 的 JSON 配置包。
 
 选项：
   --config-dir <路径>     RimWorld 用户配置文件夹（含 Config/ModsConfig.xml），

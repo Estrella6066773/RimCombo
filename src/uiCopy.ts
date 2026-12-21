@@ -2,11 +2,11 @@
 //
 // 维护说明 · 联动
 //   App 与各页面通过 uiLanguage.tsx 读取当前语言，再调用 uiCopy 取文案。
-//   中文产品名是「环组」，其中的「组」取自「组合」。英文正式名是 RimCombo。
+//   产品名在两种界面语言下都显示为「Rim Combo」，不按界面语言切换。
 //   模组设置的内部取值仍用「开」「关」；显示时由 settingToggleLabel 换成当前语言。
 //
 // 维护说明 · 易错
-//   不要把 RimCombo 写成 RimGroup。Group 对应的是小组，不是组合。
+//   不要把产品名写成 RimGroup。Group 对应的是小组，不是组合。
 //   语言选项本身保持「简体中文」「English」，避免切换后找不到原来的选项。
 //   插值函数的参数顺序要与调用处一致。
 
@@ -16,16 +16,16 @@ export function isEnglish(language: string): boolean {
   return language === 'English'
 }
 
-export function productName(language: string): string {
-  return isEnglish(language) ? 'RimCombo' : '环组'
+export function productName(_language: string): string {
+  return 'Rim Combo'
 }
 
 export function productSubtitle(language: string): string {
   return isEnglish(language) ? 'RimWorld mod combination manager' : '环世界模组组合管理器'
 }
 
-export function productMark(language: string): string {
-  return isEnglish(language) ? 'R' : '环'
+export function productMark(_language: string): string {
+  return 'R'
 }
 
 export function documentTitle(language: string): string {

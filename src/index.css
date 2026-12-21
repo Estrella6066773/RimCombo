@@ -1721,8 +1721,9 @@ button {
   display: flex;
   gap: 6px;
   align-items: stretch;
-  /* 卡片外框贴合标准 Preview.png（640×360）。设置展开后取消固定比例，让详情把卡片撑高。 */
+  /* 卡片外框贴合标准 Preview.png（640×360）。overflow 让比例高度生效，设置展开后也不被详情撑高。 */
   aspect-ratio: 640 / 360;
+  overflow: hidden;
   padding: 12px 10px;
   margin: 0 -10px;
   border-radius: var(--radius-sm);
@@ -1731,10 +1732,6 @@ button {
   transition:
     background-color var(--dur-2) var(--ease-standard),
     opacity var(--dur-2) var(--ease-standard);
-}
-
-.mod-row:has(.mod-controls.is-settings-stacked) {
-  aspect-ratio: auto;
 }
 
 /* 预览图铺在卡片底层，半透明以免压住名称和简介。序号和正文保持在它上面。
@@ -1767,6 +1764,8 @@ button {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  /* 设置详情限制在卡片内，超出部分在详情里滚动，不把卡片撑高。 */
+  overflow: hidden;
 }
 
 .mod-row.is-dragging {
@@ -1817,7 +1816,8 @@ button {
 .mod-row.drop-group::after {
   content: '＋ 新建分组';
   position: absolute;
-  left: -22px;
+  /* 卡片裁切溢出内容后，提示改放在卡片内侧，避免被外框裁掉。 */
+  left: 4px;
   top: 50%;
   transform: translateY(-50%);
   z-index: 3;
@@ -2139,43 +2139,22 @@ button {
 
 /* 控件行独占卡片整行宽度（左对齐卡片内边距）：设置按钮固定在左侧基准宽度，
    上移/下移/启停按钮紧跟其右；无设置项的卡片显示同宽同高的禁用按钮「无设置项」，
-   使各卡按钮纵向对齐。展开时设置面板横向过渡到整行宽度，控件行通过 padding-bottom
-   过渡为按钮预留行高（卡片底部随之平滑伸缩），绝对定位的按钮贴住底边并靠右对齐。 */
+   使各卡按钮纵向对齐。设置项统一在弹窗里修改，卡片高度与布局保持不变。 */
 .mod-controls {
   --mod-settings-w: 68px;
-  --mod-actions-h: 32px;
-  position: relative;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 4px;
   min-width: 0;
   margin-top: 8px;
-  padding-bottom: 0;
-  transition: padding-bottom var(--dur-3) var(--ease-emphasized-decelerate);
-}
-
-.mod-controls.is-settings-open {
-  padding-bottom: calc(var(--mod-actions-h) + 4px);
 }
 
 .mod-actions {
-  position: absolute;
-  left: calc(var(--mod-settings-w) + 4px);
-  top: 0;
   display: flex;
   gap: 4px;
   flex-wrap: nowrap;
   justify-content: flex-start;
   margin-top: 0;
-  z-index: 1;
-}
-
-.mod-controls.is-settings-stacked .mod-actions {
-  left: auto;
-  right: 0;
-  top: auto;
-  bottom: 0;
-  justify-content: flex-end;
 }
 
 .mod-settings,
@@ -2196,9 +2175,22 @@ button {
 
 .mod-settings {
   margin-top: 0;
-  /* 与同列 .btn-small 按钮同高：4px 斜切边框上下 8px + summary 行高 20.15px + 上下内边距 4px = 32.15px。 */
-  padding: 0 2px;
-  transition: flex-basis var(--dur-3) var(--ease-emphasized-decelerate);
+  /* 与同列 .btn-small 按钮同高：4px 斜切边框上下 8px + 文字行高 20.15px + 上下内边距 4px = 32.15px。 */
+  padding: 2px 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: #e3c47f;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mod-settings:hover {
+  color: #f0d79c;
 }
 
 /* 无设置项时保留同尺寸的设置按钮位，显示为禁用的禁用态按钮，文字水平垂直居中。 */
@@ -2218,10 +2210,6 @@ button {
   opacity: 0.72;
 }
 
-.mod-controls.is-settings-open .mod-settings {
-  flex-basis: 100%;
-}
-
 .mod-controls .btn-small {
   padding: 2px 4px;
 }
@@ -2236,33 +2224,10 @@ button {
   box-shadow: 0 0 0 1px rgba(20, 24, 20, 0.35);
 }
 
-.mod-settings summary {
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-  color: #e3c47f;
-  padding: 2px 0;
-  list-style: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  /* 折叠时与按钮同宽居中；展开后摘要留在左侧按钮宽度内，不随面板拉宽而漂移。 */
-  width: calc(var(--mod-settings-w) - 12px);
-  max-width: 100%;
-  white-space: nowrap;
-  border-radius: 2px;
-  transition:
-    color var(--dur-2) var(--ease-standard),
-    transform var(--dur-2) var(--ease-standard);
-}
-
-.mod-settings summary::-webkit-details-marker,
 .path-guide summary::-webkit-details-marker {
   display: none;
 }
 
-.mod-settings summary::before,
 .path-guide summary::before {
   content: '▸';
   display: inline-block;
@@ -2271,12 +2236,10 @@ button {
   transition: transform var(--dur-2) var(--ease-spring);
 }
 
-.mod-settings[open] > summary::before,
 .path-guide[open] > summary::before {
   transform: rotate(90deg);
 }
 
-.mod-settings summary:hover,
 .path-guide summary:hover {
   color: #f0d79c;
   /* 纵向内容区：只允许横向位移 */
@@ -2289,11 +2252,6 @@ button {
   align-items: flex-start;
   gap: 12px 18px;
   padding: 8px 0 4px;
-}
-
-/* 展开后的设置详情随卡片增高，滚轮交给模组列，不在详情里单独滚动。 */
-.mod-settings .settings-grid {
-  padding-right: 4px;
 }
 
 .mod-translation-target {
@@ -3174,6 +3132,52 @@ button {
   width: min(680px, 100%);
 }
 
+/* Mod 设置弹窗：标题与关闭按钮固定，设置项、译文来源和读取路径放在独立滚动区。 */
+.modal.mod-settings-modal {
+  width: min(640px, 100%);
+  max-height: min(640px, calc(100vh - 40px));
+  overflow: hidden;
+  gap: 12px;
+}
+
+.mod-settings-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 0 0 auto;
+}
+
+.mod-settings-modal-title {
+  min-width: 0;
+}
+
+.mod-settings-modal-title h2 {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.mod-settings-modal-count {
+  margin-top: 2px;
+}
+
+.mod-settings-modal-close {
+  flex: 0 0 auto;
+}
+
+.mod-settings-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+.mod-settings-modal-body .settings-grid {
+  padding-top: 2px;
+}
+
 .import-modal code {
   font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
   font-size: 12px;
@@ -3921,7 +3925,6 @@ button {
 .form-error.is-closing,
 .scan-info.is-closing,
 .voice-result.is-closing,
-.mod-settings.is-closing,
 .path-guide.is-closing,
 .import-settings-detail.is-closing,
 .modal-backdrop.is-closing,
