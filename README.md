@@ -22,6 +22,21 @@ npm run dev
 
 后续若做成客户端，可用 Tauri / Electron 打包这套网页前端，并把 `src/data.ts` 的模拟数据换成真实数据源。
 
+### 导出本机游戏配置包（工具脚本）
+
+`tools/export-rimworld-config.mjs` 是 Node 脚本（无第三方依赖），读取本机 RimWorld 用户配置与模组元数据，整合为一个可导入 RimDeck 的 JSON 配置包：
+
+```bash
+node tools/export-rimworld-config.mjs [--config-dir <配置文件夹>] [--out <输出文件>]
+# 或
+npm run export:config
+```
+
+- 自动定位 `%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios`，并通过 Steam 注册表与 `libraryfolders.vdf` 找到 RimWorld 安装目录（`Data/`、`Mods/`、`ModsFolders.xml` 及目录联接）与创意工坊 `294100` 目录；也可用 `--config-dir` / `--game-dir` / `--workshop-dir` / `--mods-dir` 指定。
+- 读取 `Config/ModsConfig.xml`（版本、扩展包、启用模组与加载顺序）、`Config/Mod_*.xml`（逐个映射到所属模组，含未启用模组与无法归属的残留文件）、`ModSettingsFrameworkMod_Settings.xml` 与 `HugsLib/ModSettings.xml` 共享设置，以及每个启用模组的 `About.xml` 元数据（名称、作者、版本、来源、创意工坊 ID、依赖）。
+- 配置包格式标识为 `rimdeck.config-package`（`formatVersion: 1`），包含 `game`（结构化配置与 `modsConfigXml` 原文）、`mods`（按加载顺序的启用模组）、`settings.files`（附带 `size` / `sha256` / 原始 XML 文本的设置文件）与 `settings.shared`；`duplicates` 记录本地与创意工坊同时存在的重复 packageId 及选定结果，`warnings` 列出无法归属的设置文件等异常。
+- 默认输出到 `exports/rimdeck-config-<时间戳>.rimdeck.json`（`exports/` 已加入 `.gitignore`）；也可用 `--name` / `--compact` / `--no-shared` 调整。脚本只读，不修改游戏文件，也不写回 mod 设置。
+
 ## 功能分区
 
 **常规**
@@ -79,6 +94,8 @@ src/
   logic.ts          配置对比与语音指令匹配（纯逻辑）
   types.ts          共享类型
   index.css         样式与动效令牌
+tools/
+  export-rimworld-config.mjs 读取本机 RimWorld 配置并导出 JSON 配置包（Node，无依赖）
 ```
 
 ## 测试走查（给评分人 / 访谈用）
@@ -103,3 +120,4 @@ src/
 - 本地工作区使用 File System Access API（需 Chromium / Edge），只读写所选文件夹的 `About/`；不支持时仍可使用演示工作区。
 - 创意工坊文案草稿与「开发者模式」保存在本浏览器 `localStorage`；创意工坊图片仅保存在当前页面内存，不上传；创意工坊上传为模拟流程，不连接真实 Steam。
 - 不在工具内做版本管理、git 历史切换或本地版本回滚：这些由开发者已有的 git / IDE 工具承担，避免与真实仓库状态分叉。
+- 配置包导出脚本只处理标准 `Mod_*.xml` 模组设置与 `ModSettingsFramework` / `HugsLib` 共享设置，不包含 `Prefs.xml`（游戏偏好）、`KeyPrefs.xml`（按键绑定）、`Config/` 下的模组自建缓存 / 预设目录或 `ModLists/*.rml`；属于已卸载或未下载模组的残留设置文件仍会原样打包，并在 `warnings` 中列出。

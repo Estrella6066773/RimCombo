@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# 本机游戏配置导出产物（含个人模组设置，不提交）
+exports/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
