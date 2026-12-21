@@ -9,6 +9,12 @@
 // 模组本体则可能在游戏目录的 Mods/ 或 Steam 创意工坊目录（steamapps\workshop\content\294100）。
 // 这里读取所选文件夹中的 ModsConfig.xml；若同目录正好有 Mods/ 也一并读取，
 // 其余模组可通过 Mod 页的「导入模组…」补充元数据；未读取到的启用项会以 Package ID 占位保留。
+//
+// 维护说明 · 联动
+//   页面通过 pickLocalRimWorldGame 或开发服务读取本机配置。解析与写回失败时，错误文案按传入的界面语言从 uiCopy 取出。
+//
+// 维护说明 · 易错
+//   未传 language 时按简体中文报错。写回只替换 activeMods，不改其余字段。
 
 import { publishMetaFor, settingKey } from './data'
 import {
@@ -19,7 +25,8 @@ import {
   type RawModFolder,
 } from './localModImport'
 import { parseModFolders } from './modReader'
-import type { ModInfo } from './types'
+import { uiCopy } from './uiCopy'
+import type { Install, ModInfo } from './types'
 
 export const MODS_CONFIG_FILE_NAME = 'ModsConfig.xml'
 
@@ -32,8 +39,12 @@ interface DirectoryPickerWindow extends Window {
 export interface LocalGameSession {
   /** 用户选择的文件夹名（浏览器不暴露绝对路径）。 */
   rootName: string
-  /** ModsConfig.xml 的可写文件句柄。 */
-  xmlHandle: FsFileHandle
+  /** ModsConfig.xml 的可写文件句柄；开发服务接入时为空，改走本机接口写回。 */
+  xmlHandle: FsFileHandle | null
+  /** 写回通道：文件夹句柄，或开发服务本机接口。 */
+  writeMode?: 'fs-handle' | 'dev-server'
+  /** 开发服务读到的游戏安装目录；文件夹选择模式通常拿不到绝对路径。 */
+  gameDir?: string
   /** 当前磁盘上的 ModsConfig.xml 原文，写回时用来保留其他字段。 */
   originalXml: string
   /** <version> 文本，例如 1.6.4633 rev1291。 */
@@ -58,6 +69,8 @@ export interface LocalGameLoadResult {
   enabled: string[]
   /** 这些模组的默认设置值。 */
   settings: Record<string, string>
+  /** 开发服务扫描到的本机安装；文件夹选择模式通常没有这项。 */
+  installs?: Install[]
 }
 
 function decodeXml(value: string): string {
@@ -82,9 +95,12 @@ export function modIdForPackage(packageId: string): string {
 }
 
 /** 读取 ModsConfig.xml 里的版本与 activeMods 列表（保留原顺序）。 */
-export function parseModsConfigXml(xml: string): { version: string; activeMods: string[] } {
+export function parseModsConfigXml(
+  xml: string,
+  language = '简体中文',
+): { version: string; activeMods: string[] } {
   if (!/<ModsConfigData[\s>]/i.test(xml)) {
-    throw new Error('所选 ModsConfig.xml 不是有效的 RimWorld 模组配置（缺少 ModsConfigData 根节点）。')
+    throw new Error(uiCopy(language).invalidModsConfig)
   }
   const versionMatch = /<version>\s*([\s\S]*?)\s*<\/version>/i.exec(xml)
   const version = versionMatch ? decodeXml(versionMatch[1].trim()) : ''
@@ -108,9 +124,13 @@ export function parseModsConfigXml(xml: string): { version: string; activeMods: 
  * 只替换 ModsConfig.xml 中的 <activeMods> 内容，保留版本、扩展包、语言等其余字段与缩进风格。
  * 写回前做基本结构校验，避免把无效 XML 写进游戏配置。
  */
-export function patchActiveModsXml(originalXml: string, packageIds: string[]): string {
+export function patchActiveModsXml(
+  originalXml: string,
+  packageIds: string[],
+  language = '简体中文',
+): string {
   if (!/<ModsConfigData[\s>]/i.test(originalXml)) {
-    throw new Error('ModsConfig.xml 缺少 ModsConfigData 根节点，无法写回。')
+    throw new Error(uiCopy(language).missingModsConfigRoot)
   }
   const newline = originalXml.includes('\r\n') ? '\r\n' : '\n'
   const unique: string[] = []
@@ -158,7 +178,7 @@ export function patchActiveModsXml(originalXml: string, packageIds: string[]): s
 
   const rootClose = /<\/ModsConfigData>/i.exec(originalXml)
   if (!rootClose) {
-    throw new Error('ModsConfig.xml 缺少 </ModsConfigData> 闭合标签，无法写回。')
+    throw new Error(uiCopy(language).missingModsConfigClose)
   }
   const blockIndent = '  '
   const block = `${blockIndent}${renderBlock(blockIndent, `${blockIndent}  `)}${newline}`
@@ -170,11 +190,12 @@ export async function writeModsConfigXml(
   xmlHandle: FsFileHandle,
   originalXml: string,
   packageIds: string[],
+  language = '简体中文',
 ): Promise<string> {
   if (!xmlHandle.createWritable) {
-    throw new Error('当前浏览器不允许写入文件（缺少可写文件句柄）。')
+    throw new Error(uiCopy(language).cannotWriteFile)
   }
-  const nextXml = patchActiveModsXml(originalXml, packageIds)
+  const nextXml = patchActiveModsXml(originalXml, packageIds, language)
   const writable = await xmlHandle.createWritable()
   try {
     await writable.write(nextXml)
@@ -206,17 +227,21 @@ function extractPackageId(folder: RawModFolder): string {
 }
 
 /** 为 ModsConfig.xml 中启用但未读取到 About.xml 的模组生成占位条目。 */
-export function makePlaceholderMod(packageId: string, id = modIdForPackage(packageId)): ModInfo {
+export function makePlaceholderMod(
+  packageId: string,
+  id = modIdForPackage(packageId),
+  language = '简体中文',
+): ModInfo {
+  const copy = uiCopy(language)
   return {
     id,
     name: packageId,
-    author: '未读取到 About.xml',
-    version: '未知',
+    author: copy.unreadAbout,
+    version: copy.unknownVersion,
     description: '',
     settings: [],
-    settingsNote:
-      '该模组在 ModsConfig.xml 中启用，但不在已读取的模组文件夹内（常见于 Steam 创意工坊模组）。' +
-      '可通过 Mod 页「导入模组…」读取创意工坊目录或 Mods 目录来补全名称与设置；在补全前仍可保留其加载顺序。',
+    settingsNote: copy.enabledWithoutAbout,
+    source: 'unknown',
     importedFrom: packageId,
   }
 }
@@ -230,6 +255,7 @@ function buildLocalGameResult(
   rawFolders: RawModFolder[],
   parsedMods: ModInfo[],
   knownMods: ModInfo[],
+  language = '简体中文',
 ): LocalGameLoadResult {
   const mods: ModInfo[] = []
   const modMap = new Map<string, ModInfo>()
@@ -288,7 +314,7 @@ function buildLocalGameResult(
       modIdByPackageId[packageId.toLowerCase()] = id
     } else {
       id = modIdForPackage(packageId)
-      if (!modMap.has(id)) addMod(makePlaceholderMod(packageId, id))
+      if (!modMap.has(id)) addMod(makePlaceholderMod(packageId, id, language))
       packageIdByModId[id] = packageId
       modIdByPackageId[packageId.toLowerCase()] = id
     }
@@ -307,6 +333,7 @@ function buildLocalGameResult(
     session: {
       rootName,
       xmlHandle,
+      writeMode: 'fs-handle',
       originalXml,
       version,
       activeMods,
@@ -331,25 +358,34 @@ export async function readLocalRimWorldGame(
   options: { language?: string; knownMods?: ModInfo[] } = {},
 ): Promise<LocalGameLoadResult> {
   if (!root.getFileHandle) {
-    throw new Error('当前浏览器提供的文件夹句柄不支持读取文件。')
+    throw new Error(uiCopy(options.language ?? '简体中文').folderHandleUnsupported)
   }
   let xmlHandle: FsFileHandle
   try {
     xmlHandle = await root.getFileHandle(MODS_CONFIG_FILE_NAME)
   } catch {
-    throw new Error(
-      `所选文件夹里没有 ${MODS_CONFIG_FILE_NAME}。请选择 RimWorld 的用户配置文件夹（Windows 通常为 ` +
-        `%USERPROFILE%\\AppData\\LocalLow\\Ludeon Studios\\RimWorld by Ludeon Studios），` +
-        '或任何包含 ModsConfig.xml 的文件夹。',
-    )
+    // 真实用户配置通常把 ModsConfig.xml 放在 Config/ 子目录，而不是所选文件夹根目录。
+    try {
+      if (!root.getDirectoryHandle) throw new Error('no Config')
+      const configDir = await root.getDirectoryHandle('Config')
+      if (!configDir.getFileHandle) throw new Error('no file handle')
+      xmlHandle = await configDir.getFileHandle(MODS_CONFIG_FILE_NAME)
+    } catch {
+      throw new Error(uiCopy(options.language ?? '简体中文').configFolderMissing(MODS_CONFIG_FILE_NAME))
+    }
   }
   let originalXml = ''
   try {
     originalXml = await (await xmlHandle.getFile()).text()
   } catch (err) {
-    throw new Error(`无法读取 ${MODS_CONFIG_FILE_NAME}：${(err as Error).message}`)
+    throw new Error(
+      uiCopy(options.language ?? '简体中文').cannotReadModsConfig(
+        MODS_CONFIG_FILE_NAME,
+        (err as Error).message,
+      ),
+    )
   }
-  const { version, activeMods } = parseModsConfigXml(originalXml)
+  const { version, activeMods } = parseModsConfigXml(originalXml, options.language ?? '简体中文')
 
   let rawFolders: RawModFolder[] = []
   try {
@@ -376,6 +412,7 @@ export async function readLocalRimWorldGame(
     rawFolders,
     parsedMods,
     options.knownMods ?? [],
+    options.language ?? '简体中文',
   )
 }
 
@@ -385,10 +422,7 @@ export async function pickLocalRimWorldGame(
 ): Promise<LocalGameLoadResult | null> {
   const picker = (window as DirectoryPickerWindow).showDirectoryPicker
   if (!picker) {
-    throw new Error(
-      '当前浏览器不支持直接读取与写回本地文件夹（需要 Chromium / Edge 的 File System Access API）。' +
-        '你仍可使用演示模式或「导入模组…」读取本地模组元数据。',
-    )
+    throw new Error(uiCopy(options.language ?? '简体中文').folderAccessUnsupported)
   }
   let root: FsDirHandle
   try {

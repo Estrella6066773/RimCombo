@@ -8,6 +8,8 @@ import {
   type RawModFolder,
 } from './localModImport'
 import { parseModFolders, type ParseModResult, type ParsedModFolder } from './modReader'
+import { settingToggleLabel } from './uiCopy'
+import { useUiCopy } from './uiLanguage'
 
 export interface ImportedModEntry {
   mod: ParseModResult['mod']
@@ -28,6 +30,7 @@ export function ModImportDialog({
   uiLanguage?: string
   closing?: boolean
 }) {
+  const copy = useUiCopy()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [results, setResults] = useState<ParsedModFolder[] | null>(null)
@@ -60,7 +63,7 @@ export function ModImportDialog({
         inputRef.current?.click()
       }
     } catch (err) {
-      setError((err as Error)?.message ?? '读取文件夹失败，请重试或改用兼容文件选择。')
+      setError((err as Error)?.message ?? copy.readFolderFailed)
     } finally {
       setLoading(false)
     }
@@ -75,7 +78,7 @@ export function ModImportDialog({
       const raw = await readModsFromFileList(files)
       parseRaw(raw)
     } catch (err) {
-      setError((err as Error)?.message ?? '读取所选文件失败。')
+      setError((err as Error)?.message ?? copy.readFilesFailed)
     } finally {
       setLoading(false)
       e.target.value = ''
@@ -89,16 +92,11 @@ export function ModImportDialog({
   return (
     <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="presentation">
       <div className="modal modal-wide import-modal" role="dialog" aria-modal="true" aria-labelledby="import-title">
-        <h2 id="import-title">从本地读取模组设置</h2>
-        <p className="muted">
-          选择一个 mod 文件夹，或包含多个 mod 的 <code>Mods</code> 文件夹。浏览器只在本机读取{' '}
-          <code>About/About.xml</code>、<code>Languages/*/Keyed/*.xml</code> 与{' '}
-          <code>Source/**/*.cs</code>，不会上传到任何服务器。
-        </p>
+        <h2 id="import-title">{copy.importTitle}</h2>
+        <p className="muted">{copy.importIntro}</p>
         <p className="muted small">
-          可解析标准 <code>Verse.ModSettings</code>（CheckboxLabeled / Slider / TextEntryLabeled）与
-          HugsLib <code>Settings.GetHandle</code>，并读取 Keyed XML 的标题、提示与注释。同时选择原模组与对应的翻译模组（或整个{' '}
-          <code>Mods</code> 文件夹）时，会自动沿用翻译模组 Keyed XML 中的设置译文，并在结果与模组库中标注译文来源。存在多个语言目录时，按启动器界面语言（当前：<strong>{uiLanguage}</strong>）挑选。
+          {copy.importParseHint}
+          {copy.importCurrentLanguage(uiLanguage)}
         </p>
 
         <input
@@ -112,16 +110,16 @@ export function ModImportDialog({
           type="file"
           multiple
           hidden
-          aria-label="选择模组文件夹（兼容模式）"
+          aria-label={copy.pickModFolderCompat}
           onChange={handleFallbackInput}
         />
 
         <div className="import-actions">
           <button type="button" className="btn btn-primary" disabled={loading} onClick={handlePick}>
-            {loading ? '读取中…' : results ? '重新选择文件夹' : '选择本地模组文件夹'}
+            {loading ? copy.reading : results ? copy.reselectFolder : copy.pickLocalModFolder}
           </button>
           {!canUseDirectoryPicker() && (
-            <span className="muted small">当前浏览器不支持直接选目录，将打开文件夹上传选择框（仅在本地读取）。</span>
+            <span className="muted small">{copy.folderPickerFallback}</span>
           )}
         </div>
 
@@ -130,22 +128,14 @@ export function ModImportDialog({
         {results && (
           <div className="import-results">
             <p className="import-summary">
-              共读取 <strong>{results.length}</strong> 个新模组，提取到 <strong>{totalSettings}</strong> 项设置
-              {translatedCount > 0 ? (
-                <>
-                  ，其中 <strong>{translatedCount}</strong> 个模组的设置文案已应用译文
-                </>
-              ) : null}
-              {translationModCount > 0 ? (
-                <>
-                  ；识别到 <strong>{translationModCount}</strong> 个翻译模组
-                </>
-              ) : null}
-              。
+              {copy.importReadSummary(results.length, totalSettings)}
+              {translatedCount > 0 ? copy.importTranslatedCount(translatedCount) : null}
+              {translationModCount > 0 ? copy.importTranslationMods(translationModCount) : null}
+              {copy.listJoiner === '、' ? '。' : '.'}
             </p>
             {existingRawFolders.length > 0 && (
               <p className="muted small">
-                已合并本次之前读取的 {existingRawFolders.length} 个本地模组一起匹配译文；导入后相关模组的设置文案会同步更新。
+                {copy.importMergedExisting(existingRawFolders.length)}
               </p>
             )}
             <div className="import-list">
@@ -157,11 +147,11 @@ export function ModImportDialog({
                 return (
                   <article className="import-card" key={key}>
                     <div className="import-card-head">
-                      <ModIcon modId={r.mod.id} name={r.mod.name} size={34} />
+                      <ModIcon modId={r.mod.id} name={r.mod.name} size={34} src={r.mod.iconUrl} />
                       <div className="import-card-title">
                         <strong>{r.mod.name}</strong>
                         <span className="muted small">
-                          {r.mod.author} · v{r.mod.version} · 文件夹：{r.mod.importedFrom}
+                          {r.mod.author} · v{r.mod.version} · {copy.folderLabel}{r.mod.importedFrom}
                         </span>
                       </div>
                       <span
@@ -175,27 +165,27 @@ export function ModImportDialog({
                       >
                         {isTranslation
                           ? targets.length > 0
-                            ? `翻译模组 · 服务 ${targets.length} 项`
-                            : '翻译模组'
+                            ? copy.translationServes(targets.length)
+                            : copy.translationMod
                           : r.mod.settings.length > 0
-                            ? `提取到 ${r.mod.settings.length} 项`
-                            : '未提取到设置项'}
+                            ? copy.extractedSettings(r.mod.settings.length)
+                            : copy.noSettingsExtracted}
                       </span>
                     </div>
 
                     {isTranslation && targets.length > 0 && (
                       <p className="import-translation-target small">
-                        <strong>提供译文：</strong>
+                        <strong>{copy.providesTranslation}</strong>
                         {targets
                           .map((t) => {
                             const detail: string[] = []
-                            if (t.matchedKeys !== undefined) detail.push(`命中 ${t.matchedKeys} 个键`)
+                            if (t.matchedKeys !== undefined) detail.push(copy.importMatchedKeys(t.matchedKeys))
                             if (t.translatedSettings !== undefined) {
-                              detail.push(`翻译 ${t.translatedSettings} 项设置`)
+                              detail.push(copy.importTranslatedSettings(t.translatedSettings))
                             }
-                            return `「${t.modName}」${detail.length > 0 ? `（${detail.join('，')}）` : ''}`
+                            return `${copy.quotedName(t.modName)}${detail.length > 0 ? ` (${detail.join(copy.detailJoin)})` : ''}`
                           })
-                          .join('、')}
+                          .join(copy.filesJoiner)}
                       </p>
                     )}
 
@@ -209,14 +199,13 @@ export function ModImportDialog({
 
                     {translations.length > 0 && (
                       <div className="import-translation-source small">
-                        <strong>译文来源：</strong>
+                        <strong>{copy.translationSource}</strong>
                         {translations.map((t) => (
                           <div key={`${t.folderName}-${t.packageId ?? t.modName}`}>
                             {t.modName}
-                            {t.author ? `（${t.author}）` : ''} · 文件夹 <code>{t.folderName}</code> · 语言{' '}
-                            <code>{t.language}</code>
+                            {copy.translationMeta(t.author, t.folderName, t.language)}
                             <div>
-                              <code>{t.files.join('、')}</code>
+                              <code>{t.files.join(copy.filesJoiner)}</code>
                             </div>
                           </div>
                         ))}
@@ -226,7 +215,7 @@ export function ModImportDialog({
                     {r.mod.settings.length > 0 && (
                       <AnimatedDetails
                         className="import-settings-detail"
-                        summary="查看提取到的设置项"
+                        summary={copy.viewExtractedSettings}
                       >
                         <ul className="import-setting-list">
                           {r.mod.settings.map((s) => (
@@ -236,17 +225,17 @@ export function ModImportDialog({
                                 {s.translation && (
                                   <span
                                     className="tag-translated"
-                                    title={`译文来源：${s.translation.modName} · ${s.translation.files.join('、')}`}
+                                    title={copy.translationSourceDetail(s.translation.modName, s.translation.folderName, s.translation.files.join(copy.filesJoiner))}
                                   >
-                                    译自 {s.translation.modName}
+                                    {copy.translatedFrom(s.translation.modName)}
                                   </span>
                                 )}
                               </span>
                               <code>{s.key}</code>
                               <span className="muted small">
-                                默认：{s.kind === 'boolean' ? s.defaultValue : s.defaultValue || '（空）'}
+                                {copy.defaultValue}{s.kind === 'boolean' ? settingToggleLabel(s.defaultValue, uiLanguage) : s.defaultValue || copy.emptyValue}
                                 {s.kind === 'number' && s.min !== undefined && s.max !== undefined
-                                  ? ` · 范围 ${s.min}–${s.max}`
+                                  ? copy.rangeValue(s.min, s.max)
                                   : ''}
                               </span>
                             </li>
@@ -257,7 +246,7 @@ export function ModImportDialog({
 
                     {r.mod.settingsSource && (
                       <p className="import-source muted small">
-                        来源：<code>{r.mod.settingsSource}</code>
+                        {copy.sourceLabel}<code>{r.mod.settingsSource}</code>
                       </p>
                     )}
                   </article>
@@ -280,10 +269,10 @@ export function ModImportDialog({
               )
             }}
           >
-            加入模组库并启用
+            {copy.addAndEnable}
           </button>
           <button type="button" className="btn" onClick={onCancel}>
-            取消
+            {copy.cancel}
           </button>
         </div>
       </div>

@@ -72,9 +72,10 @@ export type VoiceMatchResult =
   | { kind: 'out-of-scope' }
 
 // 语音边界：只切组合；改排序/设置、删除、发布等一律拒绝。
-const OUT_OF_SCOPE = /(删除|删掉|删了|修改|更改|改一下|调整|排序|设置|发布|上传|保存|新建|创建)/
+const OUT_OF_SCOPE =
+  /(删除|删掉|删了|修改|更改|改一下|调整|排序|设置|发布|上传|保存|新建|创建|delete|remove|reorder|rename|publish|upload|save|create)/i
 const CUT_PREFIXES =
-  /(?:切换到|切换至|切到|换到|换成|切至|帮我切到|帮我切换到|用)\s*(.*)$/
+  /(?:切换到|切换至|切到|换到|换成|切至|帮我切到|帮我切换到|用|switch to|change to|use)\s*(.*)$/i
 
 function normalizeName(s: string): string {
   return s
@@ -96,7 +97,7 @@ export function matchVoiceCommand(transcript: string, combos: Combo[]): VoiceMat
     target = m[1]
   }
   target = target
-    .replace(/(组合包|组合|这套|这个)+$/g, '')
+    .replace(/(组合包|组合|这套|这个|combination|pack)+$/gi, '')
     .replace(/[。.!！?？]+$/g, '')
     .trim()
   const norm = normalizeName(target)

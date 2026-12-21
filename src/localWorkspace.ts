@@ -4,8 +4,15 @@
 // - 只改 About/About.xml 的 name / description，以及 About/ModIcon.png、About/Preview.png；
 //   不删除文件、不改动源码、不读取或保存 Steam 凭据、不连接任何网络。
 // - 创意工坊标题 / 简介草稿由界面单独保存在浏览器本地，不写进模组包。
+//
+// 维护说明 · 联动
+//   开发者页选择本地工作区、校验图片、写回 About.xml 时调用这里。错误文案按界面语言从 uiCopyDev 取出。
+//
+// 维护说明 · 易错
+//   未传 language 时按简体中文报错。写回 About.xml 只替换 name 与 description。
 
 import { descriptionTextFromXml, normalizeDescription } from './modReader'
+import { uiCopyDev } from './uiCopyDev'
 import type { DevImage, DevPackage } from './types'
 
 interface DevFileHandle {
@@ -97,13 +104,14 @@ function isImagePng(bytes: Uint8Array): boolean {
 
 function imageDimensions(
   url: string,
-  invalidMessage = '无法读取图片，请确认文件是有效的 PNG。',
+  invalidMessage: string,
+  invalidSizeMessage: string,
 ): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => {
       if (!img.naturalWidth || !img.naturalHeight) {
-        reject(new Error('图片尺寸无效。'))
+        reject(new Error(invalidSizeMessage))
         return
       }
       resolve({ width: img.naturalWidth, height: img.naturalHeight })
@@ -117,26 +125,28 @@ function imageDimensions(
 export async function validatePngFile(
   file: File,
   kind: 'icon' | 'cover',
+  language = '简体中文',
 ): Promise<{ blob: Blob; width: number; height: number; size: number }> {
+  const copy = uiCopyDev(language)
   const maxBytes = kind === 'icon' ? ICON_MAX_BYTES : COVER_MAX_BYTES
   if (file.type && file.type !== 'image/png') {
-    throw new Error('只支持 PNG 图片（About/ModIcon.png 与 About/Preview.png 都使用 PNG）。')
+    throw new Error(copy.pngOnly)
   }
-  if (file.size === 0) throw new Error('所选文件为空，请重新选择 PNG 图片。')
+  if (file.size === 0) throw new Error(copy.emptyPng)
   if (file.size > maxBytes) {
     throw new Error(
-      `${kind === 'icon' ? '图标' : '封面'}不能超过 ${Math.round(maxBytes / 1024 / 1024)} MB，当前 ${(
-        file.size /
-        1024 /
-        1024
-      ).toFixed(1)} MB。`,
+      copy.imageTooLarge(
+        kind === 'icon' ? copy.imageKindIcon : copy.imageKindCover,
+        Math.round(maxBytes / 1024 / 1024),
+        (file.size / 1024 / 1024).toFixed(1),
+      ),
     )
   }
   const head = new Uint8Array(await file.slice(0, 8).arrayBuffer())
-  if (!isImagePng(head)) throw new Error('文件不是有效的 PNG 图片。')
+  if (!isImagePng(head)) throw new Error(copy.invalidPng)
   const url = URL.createObjectURL(file)
   try {
-    const { width, height } = await imageDimensions(url)
+    const { width, height } = await imageDimensions(url, copy.invalidPngRead, copy.invalidImageSize)
     return { blob: new Blob([file], { type: 'image/png' }), width, height, size: file.size }
   } finally {
     URL.revokeObjectURL(url)
@@ -166,27 +176,20 @@ function workshopImageType(file: File): string {
 export async function validateWorkshopImageFile(
   file: File,
   role: 'cover' | 'gallery',
+  language = '简体中文',
 ): Promise<{ blob: Blob; width: number; height: number; size: number }> {
-  if (file.size === 0) throw new Error('所选文件为空，请重新选择图片。')
+  const copy = uiCopyDev(language)
+  if (file.size === 0) throw new Error(copy.emptyImage)
   if (file.size >= WORKSHOP_IMAGE_MAX_BYTES) {
-    throw new Error(
-      `图片必须小于 1 MB（Steam 限制），当前 ${formatMb(file.size)}。`,
-    )
+    throw new Error(copy.workshopImageTooLarge(formatMb(file.size)))
   }
   const type = workshopImageType(file)
   if (!WORKSHOP_IMAGE_TYPES.has(type) || (role === 'cover' && !WORKSHOP_COVER_TYPES.has(type))) {
-    throw new Error(
-      role === 'cover'
-        ? '创意工坊主预览图仅支持 PNG / JPG 格式。'
-        : '创意工坊额外预览图仅支持 PNG / JPG / GIF 格式。',
-    )
+    throw new Error(role === 'cover' ? copy.workshopCoverType : copy.workshopGalleryType)
   }
   const url = URL.createObjectURL(file)
   try {
-    const { width, height } = await imageDimensions(
-      url,
-      '无法读取图片，请确认文件是有效的 PNG / JPG / GIF 图片。',
-    )
+    const { width, height } = await imageDimensions(url, copy.invalidWorkshopImage, copy.invalidImageSize)
     return { blob: new Blob([file], { type }), width, height, size: file.size }
   } finally {
     URL.revokeObjectURL(url)
@@ -233,10 +236,12 @@ async function findModRoots(dir: DevDirHandle, depth = 0): Promise<DevDirHandle[
 async function readAboutMeta(
   xml: string,
   folderName: string,
+  language = '简体中文',
 ): Promise<{ name: string; author: string; packageId: string; version: string; description: string }> {
+  const copy = uiCopyDev(language)
   const doc = new DOMParser().parseFromString(xml, 'text/xml')
   if (!doc || doc.getElementsByTagName('parsererror').length > 0 || !doc.documentElement) {
-    throw new Error(`「${folderName}」的 About/About.xml 解析失败。`)
+    throw new Error(copy.aboutParseFailedFolder(folderName))
   }
   const root = doc.documentElement
   const child = (tag: string) =>
@@ -245,9 +250,9 @@ async function readAboutMeta(
   const descriptionEl = child('description')
   return {
     name: text('name') || folderName,
-    author: text('author') || '未知作者',
+    author: text('author') || copy.unknownAuthor,
     packageId: text('packageId'),
-    version: text('modVersion') || text('version') || '未标注版本',
+    version: text('modVersion') || text('version') || copy.unlabeledVersion,
     description: normalizeDescription(descriptionTextFromXml(descriptionEl)) || '',
   }
 }
@@ -268,7 +273,11 @@ async function readImageAsset(
     if (!isImagePng(head)) return undefined
     const url = URL.createObjectURL(file)
     try {
-      const { width, height } = await imageDimensions(url)
+      const { width, height } = await imageDimensions(
+        url,
+        '无法读取图片，请确认文件是有效的 PNG。',
+        '图片尺寸无效。',
+      )
       return { url, fileName: target, size: file.size, width, height }
     } catch {
       URL.revokeObjectURL(url)
@@ -280,23 +289,22 @@ async function readImageAsset(
 }
 
 /** 打开开发者选择的本地工作区：读取其中所有含 About/About.xml 的模组。取消时返回 null。 */
-export async function pickLocalWorkspace(): Promise<LocalWorkspace | null> {
+export async function pickLocalWorkspace(language = '简体中文'): Promise<LocalWorkspace | null> {
+  const copy = uiCopyDev(language)
   const picker = (window as DirectoryPickerWindow).showDirectoryPicker
   if (!picker) {
-    throw new Error('当前浏览器不支持选择并写入本地文件夹，请使用 Chromium / Edge 浏览器。')
+    throw new Error(copy.workspacePickerUnsupported)
   }
   let root: DevDirHandle
   try {
     root = await picker({ mode: 'readwrite' })
   } catch (err) {
     if ((err as { name?: string })?.name === 'AbortError') return null
-    throw new Error('无法打开所选文件夹的读写权限：' + ((err as Error)?.message ?? '请重试。'))
+    throw new Error(copy.workspacePermissionFailed((err as Error)?.message ?? copy.retryPlease))
   }
   const roots = await findModRoots(root)
   if (roots.length === 0) {
-    throw new Error(
-      '所选文件夹里没有找到 About/About.xml。请选择单个模组文件夹，或包含模组的 Mods 文件夹。',
-    )
+    throw new Error(copy.workspaceAboutMissing)
   }
   const mods: LocalWorkspaceMod[] = []
   const usedIds = new Set<string>()
@@ -316,7 +324,7 @@ export async function pickLocalWorkspace(): Promise<LocalWorkspace | null> {
     try {
       const file = await aboutFileHandle.getFile()
       const aboutXml = await file.text()
-      const meta = await readAboutMeta(aboutXml, modRoot.name)
+      const meta = await readAboutMeta(aboutXml, modRoot.name, language)
       const icon = await readImageAsset(aboutDir, ICON_FILE)
       const cover = await readImageAsset(aboutDir, COVER_FILE)
       const baseId = `local:${root.name}/${meta.packageId || modRoot.name}`
@@ -343,7 +351,7 @@ export async function pickLocalWorkspace(): Promise<LocalWorkspace | null> {
     }
   }
   if (mods.length === 0) {
-    throw new Error('所选文件夹里的 About/About.xml 都无法读取。')
+    throw new Error(copy.workspaceAboutUnreadable)
   }
   return { folderName: root.name, mods }
 }
@@ -475,9 +483,11 @@ function escapeXmlText(text: string): string {
 export function updateAboutXml(
   xml: string,
   patch: { name?: string; description?: string },
+  language = '简体中文',
 ): string {
+  const copy = uiCopyDev(language)
   const scan = scanDirectChildren(xml)
-  if (!scan) throw new Error('About.xml 结构超出可安全改写范围，未写入任何更改。')
+  if (!scan) throw new Error(copy.aboutUnsafe)
   const edits: { start: number; end: number; text: string }[] = []
   let missingInsert = ''
   for (const field of ['name', 'description'] as const) {
@@ -503,7 +513,7 @@ export function updateAboutXml(
   }
   const doc = new DOMParser().parseFromString(next, 'text/xml')
   if (!doc || doc.getElementsByTagName('parsererror').length > 0 || !doc.documentElement) {
-    throw new Error('更新后的 About.xml 校验失败，未写入任何更改。')
+    throw new Error(copy.aboutValidateFailed)
   }
   const root = doc.documentElement
   const childText = (tag: string) =>
@@ -511,10 +521,10 @@ export function updateAboutXml(
       .find((c) => c.tagName.toLowerCase() === tag)
       ?.textContent?.trim() ?? ''
   if (patch.name !== undefined && childText('name') !== patch.name.trim()) {
-    throw new Error('About.xml 更新校验失败（name 不一致），未写入任何更改。')
+    throw new Error(copy.aboutNameMismatch)
   }
   if (patch.description !== undefined && childText('description') !== patch.description.trim()) {
-    throw new Error('About.xml 更新校验失败（description 不一致），未写入任何更改。')
+    throw new Error(copy.aboutDescriptionMismatch)
   }
   return next
 }
@@ -582,6 +592,7 @@ export interface LocalPackageWriteResult {
 export async function writeLocalPackage(
   mod: LocalWorkspaceMod,
   draft: DevPackage,
+  language = '简体中文',
 ): Promise<LocalPackageWriteResult> {
   const name = draft.name.trim()
   const description = draft.description.trim()
@@ -593,7 +604,7 @@ export async function writeLocalPackage(
   const coverPending = draft.cover?.staged && draft.cover.pending ? draft.cover.pending : null
 
   // 预先校验 About.xml，避免图片已写入而 About.xml 失败造成半成品。
-  const nextAbout = aboutChanged ? updateAboutXml(mod.aboutXml, { name, description }) : aboutXml
+  const nextAbout = aboutChanged ? updateAboutXml(mod.aboutXml, { name, description }, language) : aboutXml
 
   if (aboutChanged) {
     await writeTextFile(mod.aboutDir, ABOUT_FILE, nextAbout)

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 导出本机 RimWorld 游戏配置为可导入的「配置包」（RimDeck config package）。
+// 导出本机 RimWorld 游戏配置为可导入的「配置包」（环组 / RimCombo config package）。
 //
 // 读取内容：
 //   1. 用户配置目录下的 Config/ModsConfig.xml：游戏版本、启用模组与加载顺序、已安装扩展包；
@@ -8,15 +8,17 @@
 //   4. 模组元数据：官方 Data/（核心与 DLC）、游戏 Mods/（含 ModsFolders.xml 中的额外目录、
 //      以及目录联接 / 符号链接）、Steam 创意工坊 294100 目录下的 About/About.xml。
 //
-// 输出一个 UTF-8 JSON 文件（默认 exports/<时间戳>.rimdeck.json），可被 RimDeck 导入端解析。
+// 输出一个 UTF-8 JSON 文件（默认 exports/<时间戳>.rimdeck.json），可被环组导入端解析。
 // 只读取用户配置目录与模组元数据，不修改任何游戏文件；不写入 mod 设置。
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { findOfficialModIcon, officialModIconAvailable } from './officialModIcons.mjs'
+import { localizeInstalledModMeta } from './officialModMeta.mjs'
 
 export const PACKAGE_FORMAT = 'rimdeck.config-package'
 export const PACKAGE_FORMAT_VERSION = 1
@@ -148,6 +150,29 @@ function scalarText(node, name) {
   return childOf(node, name)?.text.trim() ?? ''
 }
 
+/** 收集节点及其子节点的文本，供 About.xml 的 description 使用。 */
+function nodeTextDeep(node) {
+  if (!node) return ''
+  let text = node.text ?? ''
+  for (const child of node.children ?? []) {
+    const childText = nodeTextDeep(child)
+    if (!childText) continue
+    text += text && !text.endsWith('\n') ? `\n${childText}` : childText
+  }
+  return text
+}
+
+function descriptionText(node) {
+  return nodeTextDeep(childOf(node, 'description'))
+    .replace(/\r\n/g, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 function listItems(node, name) {
   return childrenOf(childOf(node, name) ?? { children: [] }, 'li')
     .map((li) => li.text.trim())
@@ -165,6 +190,7 @@ function parseModMetaXml(xml) {
     name: scalarText(root, 'name'),
     packageId: scalarText(root, 'packageid'),
     author: scalarText(root, 'author'),
+    description: descriptionText(root),
     version: scalarText(root, 'modversion'),
     supportedVersions: listItems(root, 'supportedversions'),
     dependencies: [...new Set(dependencies)],
@@ -273,6 +299,15 @@ function autoDetectGameAndWorkshop() {
   return { gameDirs, workshopDirs }
 }
 
+/** 自动定位本机 RimWorld 用户配置文件夹；找不到时返回空字符串。 */
+export function findDefaultConfigDir() {
+  return (
+    userConfigDirCandidates().find(
+      (dir) => fs.existsSync(path.join(dir, 'Config', 'ModsConfig.xml')) || fs.existsSync(path.join(dir, 'ModsConfig.xml')),
+    ) ?? ''
+  )
+}
+
 function resolveConfigPaths(input) {
   const candidate = path.resolve(input)
   const asBase = path.join(candidate, 'Config', 'ModsConfig.xml')
@@ -341,11 +376,13 @@ function readModMetaFromFolder(folder, source, folderName) {
     packageId: parsed.packageId,
     name: parsed.name || folderName,
     author: parsed.author,
+    description: parsed.description,
     version: parsed.version,
     supportedVersions: parsed.supportedVersions,
     dependencies: parsed.dependencies,
     source,
     folderName,
+    folderPath: folder,
     workshopId: numericFolder || (/^\d+$/.test(parsed.publishedFileId) ? parsed.publishedFileId : null),
   }
 }
@@ -685,7 +722,7 @@ function parseCliArgs(argv) {
 function printHelp() {
   console.log(`用法：node tools/export-rimworld-config.mjs [选项]
 
-读取本机 RimWorld 游戏配置，整合为可导入 RimDeck 的 JSON 配置包。
+读取本机 RimWorld 游戏配置，整合为可导入环组的 JSON 配置包。
 
 选项：
   --config-dir <路径>     RimWorld 用户配置文件夹（含 Config/ModsConfig.xml），
@@ -725,6 +762,7 @@ export function buildConfigPackage(options) {
     warnings.push('未找到 Steam 创意工坊 294100 目录，创意工坊模组元数据未读取。')
   }
 
+  const language = options.language || '简体中文'
   const catalog = collectModCatalog({ gameDirs, workshopDirs, modsDirs, warnings })
 
   const activeInfo = new Map()
@@ -755,7 +793,11 @@ export function buildConfigPackage(options) {
 
   const mods = modsConfig.activeMods.map((packageId, index) => {
     const key = packageId.toLowerCase()
-    const meta = chooseMeta(catalog.byPackage.get(key), gameMajorVersion)
+    const meta = localizeInstalledModMeta(
+      chooseMeta(catalog.byPackage.get(key), gameMajorVersion),
+      language,
+      gameDirs,
+    )
     if (!meta) {
       warnings.push(`启用模组未找到元数据（不在扫描到的 Data/Mods/创意工坊目录中）：${packageId}`)
       return {
@@ -764,6 +806,7 @@ export function buildConfigPackage(options) {
         packageId,
         name: packageId,
         author: '',
+        description: '',
         version: '',
         source: 'unknown',
         workshopId: null,
@@ -780,6 +823,7 @@ export function buildConfigPackage(options) {
       packageId: meta.packageId,
       name: meta.name,
       author: meta.author,
+      description: meta.description || '',
       version: meta.version,
       source: meta.source,
       ...(meta.officialKind ? { officialKind: meta.officialKind } : {}),
@@ -848,6 +892,595 @@ export function buildConfigPackage(options) {
   return pkg
 }
 
+function escapeXmlText(value) {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** 只替换 ModsConfig.xml 的 activeMods，保留版本、扩展包与其它字段。 */
+function patchActiveModsXml(originalXml, packageIds) {
+  if (!/<ModsConfigData[\s>]/i.test(originalXml)) {
+    throw new Error('ModsConfig.xml 缺少 ModsConfigData 根节点，无法写回。')
+  }
+  const newline = originalXml.includes('\r\n') ? '\r\n' : '\n'
+  const unique = []
+  const seen = new Set()
+  for (const raw of packageIds) {
+    const packageId = String(raw ?? '').trim()
+    const key = packageId.toLowerCase()
+    if (!packageId || seen.has(key)) continue
+    seen.add(key)
+    unique.push(packageId)
+  }
+  const renderBlock = (blockIndent, liIndent) => {
+    if (unique.length === 0) return `<activeMods>${newline}${blockIndent}</activeMods>`
+    const lines = unique.map((pkg) => `${liIndent}<li>${escapeXmlText(pkg)}</li>`)
+    return `<activeMods>${newline}${lines.join(newline)}${newline}${blockIndent}</activeMods>`
+  }
+  const blockMatch = /<activeMods\s*>([\s\S]*?)<\/activeMods>/i.exec(originalXml)
+  if (blockMatch) {
+    const lineStart = originalXml.lastIndexOf('\n', blockMatch.index) + 1
+    const prefix = originalXml.slice(lineStart, blockMatch.index)
+    const blockIndent = /^[ \t]*$/.test(prefix) ? prefix : ''
+    const liIndentMatch = /\r?\n([ \t]*)<li>/.exec(blockMatch[1])
+    const liIndent = liIndentMatch ? liIndentMatch[1] : `${blockIndent}  `
+    return (
+      originalXml.slice(0, blockMatch.index) +
+      renderBlock(blockIndent, liIndent) +
+      originalXml.slice(blockMatch.index + blockMatch[0].length)
+    )
+  }
+  throw new Error('ModsConfig.xml 缺少 <activeMods> 节点，无法写回。')
+}
+
+function resolveLiveOptions(options = {}) {
+  const configDir = options.configDir || findDefaultConfigDir()
+  if (!configDir) {
+    throw new Error(
+      '未找到 RimWorld 用户配置文件夹（Windows 通常为 %USERPROFILE%\\AppData\\LocalLow\\Ludeon Studios\\RimWorld by Ludeon Studios）。',
+    )
+  }
+  return { ...options, configDir }
+}
+
+const ICON_MIME = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+}
+
+const ICON_FILE_ORDER = [
+  'ModIcon.png',
+  'ModIcon.jpg',
+  'ModIcon.jpeg',
+  'ModIcon.gif',
+  'ModIcon.webp',
+  'ModIcon.svg',
+]
+
+const PREVIEW_FILE_ORDER = [
+  'Preview.png',
+  'Preview.jpg',
+  'Preview.jpeg',
+  'Preview.gif',
+  'Preview.webp',
+  'Preview.svg',
+]
+
+let liveCatalogCache = { at: 0, catalog: null, workshopDirs: [] }
+
+function getLiveCatalog(options = {}) {
+  const now = Date.now()
+  if (liveCatalogCache.catalog && now - liveCatalogCache.at < 8000) return liveCatalogCache
+  const opts = resolveLiveOptions(options)
+  const detected = autoDetectGameAndWorkshop()
+  const gameDirs = [...new Set([...(opts.gameDirs ?? []), ...detected.gameDirs])]
+  const workshopDirs = [...new Set([...(opts.workshopDirs ?? []), ...detected.workshopDirs])]
+  const catalog = collectModCatalog({
+    gameDirs,
+    workshopDirs,
+    modsDirs: [...new Set(opts.modsDirs ?? [])],
+    warnings: [],
+  })
+  liveCatalogCache = { at: now, catalog, workshopDirs, gameDirs }
+  return liveCatalogCache
+}
+
+function findImageInFolder(folderPath, fileOrder) {
+  if (!folderPath) return null
+  const aboutDir = path.join(folderPath, 'About')
+  let files = []
+  try {
+    files = fs.readdirSync(aboutDir)
+  } catch {
+    return null
+  }
+  const lower = new Map(files.map((name) => [name.toLowerCase(), name]))
+  for (const candidate of fileOrder) {
+    const actual = lower.get(candidate.toLowerCase())
+    if (!actual) continue
+    const ext = path.extname(actual).toLowerCase()
+    if (!ICON_MIME[ext]) continue
+    return { filePath: path.join(aboutDir, actual), mime: ICON_MIME[ext] }
+  }
+  return null
+}
+
+function findIconInFolder(folderPath) {
+  return findImageInFolder(folderPath, ICON_FILE_ORDER)
+}
+
+function findPreviewInFolder(folderPath) {
+  return findImageInFolder(folderPath, PREVIEW_FILE_ORDER)
+}
+
+function publishedFileIdFromFolder(folderPath) {
+  try {
+    const raw = fs.readFileSync(path.join(folderPath, 'About', 'PublishedFileId.txt'), 'utf8').trim()
+    return /^\d+$/.test(raw) ? raw : ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 按 packageId 在本地目录和创意工坊副本里查找 About 图片。
+ * finder 决定查找 ModIcon 还是 Preview。找不到时返回 null。
+ */
+function findLiveModImage(packageId, finder, options = {}) {
+  const key = String(packageId ?? '').trim().toLowerCase()
+  if (!key) return null
+  const { catalog, workshopDirs } = getLiveCatalog(options)
+  const candidates = catalog.byPackage.get(key) ?? []
+  for (const meta of candidates) {
+    const found = finder(meta.folderPath)
+    if (found) return found
+  }
+  for (const meta of candidates) {
+    const workshopId = meta.workshopId || publishedFileIdFromFolder(meta.folderPath)
+    if (!workshopId) continue
+    for (const workshopDir of workshopDirs) {
+      const found = finder(path.join(workshopDir, workshopId))
+      if (found) return found
+    }
+  }
+  return null
+}
+
+function liveCatalogGameDirs(options = {}) {
+  return getLiveCatalog(options).gameDirs ?? []
+}
+
+/** 普通模组先看 About/ModIcon；官方核心与扩展包没有这份文件时，再按 ExpansionDef.iconPath 取游戏贴图。 */
+export function findLiveModIcon(packageId, options = {}) {
+  return (
+    findLiveModImage(packageId, findIconInFolder, options) ??
+    findOfficialModIcon(packageId, liveCatalogGameDirs(options))
+  )
+}
+
+function liveModHasIcon(packageId, options = {}) {
+  if (findLiveModImage(packageId, findIconInFolder, options)) return true
+  return officialModIconAvailable(packageId, liveCatalogGameDirs(options))
+}
+
+/**
+ * 按 packageId 查找 About/Preview 封面。
+ * 仅在设置里打开「用预览图代替图标」时由页面请求；默认图标仍只用模组图标。
+ */
+export function findLiveModPreview(packageId, options = {}) {
+  return findLiveModImage(packageId, findPreviewInFolder, options)
+}
+
+function liveModFromMeta(meta, packageId) {
+  return {
+    id: modIdForPackage(packageId),
+    packageId,
+    name: meta?.name || packageId,
+    author: meta?.author || '',
+    description: meta?.description || '',
+    version: meta?.version || '',
+    source: meta?.source || 'unknown',
+    folderName: meta?.folderName || null,
+    workshopId: meta?.workshopId || null,
+    resolved: Boolean(meta),
+    hasIcon: liveModHasIcon(packageId),
+    hasPreview: Boolean(findLiveModPreview(packageId)),
+  }
+}
+
+function readGameVersion(gameDir) {
+  try {
+    return fs.readFileSync(path.join(gameDir, 'Version.txt'), 'utf8').trim()
+  } catch {
+    return ''
+  }
+}
+
+function findGameExe(gameDir) {
+  if (!gameDir) return ''
+  for (const name of ['RimWorld.exe', 'RimWorldWin64.exe', 'RimWorldWin.exe']) {
+    const exePath = path.join(gameDir, name)
+    if (fs.existsSync(exePath)) return exePath
+  }
+  return ''
+}
+
+function isRimWorldRunning() {
+  if (process.platform !== 'win32') return false
+  try {
+    const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq RimWorld.exe', '/NH'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    return /RimWorld\.exe/i.test(out)
+  } catch {
+    return false
+  }
+}
+
+/** 扫描本机已发现的 RimWorld 安装，供启动路径对话框使用。 */
+export function listLiveInstalls(options = {}) {
+  const detected = autoDetectGameAndWorkshop()
+  const gameDirs = [...new Set([...(options.gameDirs ?? []), ...detected.gameDirs])]
+  return gameDirs.map((gameDir, index) => ({
+    id: index === 0 ? 'install-local' : `install-local-${index + 1}`,
+    platform: 'steam',
+    path: gameDir,
+    version: readGameVersion(gameDir),
+    exePath: findGameExe(gameDir),
+  }))
+}
+
+/**
+ * 通过本机开发服务启动 RimWorld。
+ * dryRun 为真时只检查安装路径与进程状态，不真正拉起游戏。
+ */
+export function launchLiveGame(options = {}) {
+  const detected = autoDetectGameAndWorkshop()
+  const gameDir = options.gameDir || detected.gameDirs[0] || ''
+  const exePath = findGameExe(gameDir)
+  if (!exePath) {
+    throw new Error(gameDir ? `在 ${gameDir} 找不到 RimWorld 可执行文件。` : '未找到 RimWorld 安装目录。')
+  }
+  const alreadyRunning = isRimWorldRunning()
+  if (options.dryRun) {
+    return { started: false, alreadyRunning, gameDir, exePath }
+  }
+  if (alreadyRunning) {
+    return { started: false, alreadyRunning: true, gameDir, exePath }
+  }
+  const child = spawn(exePath, [], {
+    cwd: gameDir,
+    detached: true,
+    stdio: 'ignore',
+  })
+  child.unref()
+  return { started: true, alreadyRunning: false, gameDir, exePath, pid: child.pid ?? null }
+}
+
+function parseSettingsTree(xml) {
+  const root = { name: '#root', text: '', children: [] }
+  const stack = [root]
+  const n = xml.length
+  let i = xml.charCodeAt(0) === 0xfeff ? 1 : 0
+  const appendText = (raw) => {
+    if (raw) stack[stack.length - 1].text += decodeXmlEntities(raw)
+  }
+  while (i < n) {
+    const lt = xml.indexOf('<', i)
+    if (lt === -1) {
+      appendText(xml.slice(i))
+      break
+    }
+    if (lt > i) appendText(xml.slice(i, lt))
+    if (xml.startsWith('<!--', lt)) {
+      const end = xml.indexOf('-->', lt + 4)
+      i = end === -1 ? n : end + 3
+      continue
+    }
+    if (xml.startsWith('<![CDATA[', lt)) {
+      const end = xml.indexOf(']]>', lt + 9)
+      stack[stack.length - 1].text += xml.slice(lt + 9, end === -1 ? n : end)
+      i = end === -1 ? n : end + 3
+      continue
+    }
+    if (xml.startsWith('<?', lt) || xml.startsWith('<!', lt)) {
+      const end = xml.indexOf('>', lt + 2)
+      i = end === -1 ? n : end + 1
+      continue
+    }
+    const gt = xml.indexOf('>', lt + 1)
+    if (gt === -1) break
+    const raw = xml.slice(lt + 1, gt)
+    if (raw.startsWith('/')) {
+      if (stack.length > 1) stack.pop()
+      i = gt + 1
+      continue
+    }
+    const trimmed = raw.trimEnd()
+    const selfClosing = trimmed.endsWith('/')
+    const body = selfClosing ? trimmed.slice(0, -1) : raw
+    const match = /^([^\s/>]+)/.exec(body)
+    const name = match ? match[1] : ''
+    if (name) {
+      const node = { name, text: '', children: [] }
+      stack[stack.length - 1].children.push(node)
+      if (!selfClosing) stack.push(node)
+    }
+    i = gt + 1
+  }
+  return root
+}
+
+function settingsRootNode(tree) {
+  const block = tree.children.find((node) => node.name.toLowerCase() === 'settingsblock') ?? tree
+  return block.children.find((node) => node.name.toLowerCase() === 'modsettings') ?? block
+}
+
+function displaySettingValue(raw) {
+  if (/^(true|false)$/i.test(raw)) return raw.toLowerCase() === 'true' ? '开' : '关'
+  return raw
+}
+
+function diskSettingValue(uiValue, kind) {
+  if (kind === 'boolean') return uiValue === '开' || /^true$/i.test(uiValue) ? 'True' : 'False'
+  return uiValue
+}
+
+function inferSettingKind(raw) {
+  if (/^(true|false)$/i.test(raw)) return 'boolean'
+  if (/^-?\d+(\.\d+)?$/.test(raw)) return 'number'
+  return 'text'
+}
+
+function flattenSettingsNodes(node, prefix, out) {
+  for (const child of node.children) {
+    const key = prefix ? `${prefix}.${child.name}` : child.name
+    if (child.children.length === 0) {
+      const raw = child.text.trim()
+      const kind = inferSettingKind(raw)
+      out.push({
+        key,
+        label: child.name,
+        kind,
+        defaultValue: displaySettingValue(raw),
+        description: '',
+      })
+      continue
+    }
+    const onlyListItems = child.children.every((item) => item.name.toLowerCase() === 'li')
+    if (onlyListItems) {
+      const values = child.children.map((item) => item.text.trim()).filter(Boolean)
+      out.push({
+        key,
+        label: child.name,
+        kind: 'text',
+        defaultValue: values.length > 12 ? `${values.length} 项` : values.join('、'),
+        description: values.length > 12 ? `该列表共 ${values.length} 项，页面只显示数量。` : '',
+        readOnly: true,
+      })
+      continue
+    }
+    flattenSettingsNodes(child, key, out)
+  }
+}
+
+function settingsByPackageFromFiles(files) {
+  const byPackage = new Map()
+  for (const file of files) {
+    const packageId = file.owner?.packageId
+    if (!packageId) continue
+    const settings = []
+    try {
+      flattenSettingsNodes(settingsRootNode(parseSettingsTree(file.content)), '', settings)
+    } catch {
+      continue
+    }
+    const key = packageId.toLowerCase()
+    const current = byPackage.get(key) ?? {
+      packageId,
+      files: [],
+      settings: [],
+    }
+    current.files.push(file.relativePath)
+    current.settings.push(...settings)
+    byPackage.set(key, current)
+  }
+  return byPackage
+}
+
+function collectLiveSettingsByPackage(options = {}) {
+  const opts = resolveLiveOptions(options)
+  const pkg = buildConfigPackage({ ...opts, includeShared: false })
+  return settingsByPackageFromFiles(pkg.settings.files)
+}
+
+function attachLiveSettings(mod, settingsByPackage) {
+  const info = settingsByPackage.get(String(mod.packageId ?? '').toLowerCase())
+  if (!info || info.settings.length === 0) {
+    return { ...mod, settings: [], settingsSource: '' }
+  }
+  return {
+    ...mod,
+    settings: info.settings,
+    settingsSource: info.files.join('、'),
+  }
+}
+
+function patchSettingsXml(xml, changes) {
+  let next = xml
+  for (const change of changes) {
+    const tag = change.key.includes('.') ? change.key.slice(change.key.lastIndexOf('.') + 1) : change.key
+    if (!/^[A-Za-z_][\w.-]*$/.test(tag)) continue
+    const pattern = new RegExp(`<${tag}(\\s[^>]*)?>[\\s\\S]*?<\\/${tag}>`)
+    const matches = next.match(new RegExp(`<${tag}(\\s[^>]*)?>[\\s\\S]*?<\\/${tag}>`, 'g')) ?? []
+    if (matches.length !== 1) continue
+    next = next.replace(pattern, `<${tag}>${escapeXmlText(change.diskValue)}</${tag}>`)
+  }
+  return next
+}
+
+/**
+ * 把页面上改过的模组设置写回对应的 Config/Mod_*.xml。
+ * 只改能唯一匹配到的叶子节点；列表过长或标签重复时跳过该项。
+ */
+export function writeLiveModSettings(changes, options = {}) {
+  if (!Array.isArray(changes)) throw new Error('设置写回需要数组 changes。')
+  const opts = resolveLiveOptions(options)
+  const configPaths = resolveConfigPaths(opts.configDir)
+  const byPackage = collectLiveSettingsByPackage(opts)
+  const grouped = new Map()
+  for (const change of changes) {
+    if (!change || typeof change.packageId !== 'string' || typeof change.key !== 'string') continue
+    const key = change.packageId.toLowerCase()
+    const list = grouped.get(key) ?? []
+    list.push(change)
+    grouped.set(key, list)
+  }
+
+  const written = []
+  for (const [packageKey, packageChanges] of grouped) {
+    const info = byPackage.get(packageKey)
+    if (!info?.files.length) continue
+    for (const relative of info.files) {
+      const filePath = path.join(configPaths.baseDir, relative)
+      const originalBuffer = fs.readFileSync(filePath)
+      const hadBom = originalBuffer.length >= 3 && originalBuffer[0] === 0xef && originalBuffer[1] === 0xbb && originalBuffer[2] === 0xbf
+      const originalXml = originalBuffer.toString('utf8').replace(/^\uFEFF/, '')
+      const prepared = packageChanges
+        .filter((change) => {
+          const tag = change.key.includes('.') ? change.key.slice(change.key.lastIndexOf('.') + 1) : change.key
+          return originalXml.includes(`<${tag}`)
+        })
+        .map((change) => {
+          const def = info.settings.find((item) => item.key === change.key)
+          return {
+            key: change.key,
+            diskValue: diskSettingValue(String(change.value ?? ''), def?.kind),
+          }
+        })
+      if (prepared.length === 0) continue
+      const nextXml = patchSettingsXml(originalXml, prepared)
+      if (nextXml === originalXml) continue
+      const nextBuffer = hadBom
+        ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(nextXml, 'utf8')])
+        : Buffer.from(nextXml, 'utf8')
+      fs.writeFileSync(filePath, nextBuffer)
+      written.push(relative)
+    }
+  }
+  return { written }
+}
+
+/**
+ * 开发服务用的本机快照：读取真实 ModsConfig.xml，并扫描官方 Data/、游戏 Mods/ 与创意工坊元数据。
+ * 同时附带各模组 Config/Mod_*.xml 里可展示的设置项，不附带设置文件原文。
+ *
+ * 维护说明 · 联动
+ *   vite.config.ts 的 GET /api/local-rimworld 调用本函数；页面 localGameApi.ts 再把它转成界面模组列表。
+ *   启动、扫描安装和写回设置分别走 launchLiveGame、listLiveInstalls、writeLiveModSettings。
+ *   官方名称与简介由 officialModMeta.mjs 按 options.language 读取 ExpansionDef 及其译文。
+ *
+ * 维护说明 · 易错
+ *   找不到用户配置目录时抛错。mods 同时包含已启用与未启用但已安装的模组。
+ *   设置项来自磁盘当前值；列表超过 12 项时只显示数量。
+ *   官方 About.xml 没有简介，不能把空 About 当成模组没有简介。
+ */
+export function buildLiveGameSnapshot(options = {}) {
+  const opts = resolveLiveOptions(options)
+  const pkg = buildConfigPackage({ ...opts, includeShared: false })
+  const configPaths = resolveConfigPaths(opts.configDir)
+  const detected = autoDetectGameAndWorkshop()
+  const gameDirs = [...new Set([...(opts.gameDirs ?? []), ...detected.gameDirs])]
+  const workshopDirs = [...new Set([...(opts.workshopDirs ?? []), ...detected.workshopDirs])]
+  const catalog = collectModCatalog({
+    gameDirs,
+    workshopDirs,
+    modsDirs: [...new Set(opts.modsDirs ?? [])],
+    warnings: [],
+  })
+  const gameMajorVersion = (pkg.game.version.match(/^(\d+\.\d+)/) ?? [])[1] ?? ''
+  const activeKeys = new Set(pkg.game.activeMods.map((id) => id.toLowerCase()))
+  const settingsByPackage = settingsByPackageFromFiles(pkg.settings.files)
+  const mods = []
+  const seen = new Set()
+
+  for (const active of pkg.mods) {
+    const key = active.packageId.toLowerCase()
+    seen.add(key)
+    mods.push(
+      attachLiveSettings(
+        {
+          id: active.id,
+          packageId: active.packageId,
+          name: active.name,
+          author: active.author,
+          description: active.description || '',
+          version: active.version,
+          source: active.source,
+          folderName: active.folderName,
+          workshopId: active.workshopId,
+          resolved: active.resolved,
+          hasIcon: liveModHasIcon(active.packageId),
+          hasPreview: Boolean(findLiveModPreview(active.packageId)),
+        },
+        settingsByPackage,
+      ),
+    )
+  }
+
+  for (const [key, candidates] of catalog.byPackage) {
+    if (seen.has(key) || activeKeys.has(key)) continue
+    const meta = localizeInstalledModMeta(
+      chooseMeta(candidates, gameMajorVersion),
+      opts.language || '简体中文',
+      gameDirs,
+    )
+    if (!meta) continue
+    seen.add(key)
+    mods.push(attachLiveSettings(liveModFromMeta(meta, meta.packageId), settingsByPackage))
+  }
+
+  const installs = listLiveInstalls({ gameDirs })
+
+  return {
+    rootName: pkg.source.configFolderName,
+    version: pkg.game.version,
+    gameDir: gameDirs[0] ?? '',
+    workshopDir: workshopDirs[0] ?? '',
+    modsConfigPath: path.join(configPaths.configDir, 'ModsConfig.xml'),
+    originalXml: pkg.game.modsConfigXml,
+    activeMods: pkg.game.activeMods,
+    mods,
+    installs,
+    gameRunning: isRimWorldRunning(),
+    counts: {
+      activeMods: pkg.counts.activeMods,
+      resolvedMods: pkg.counts.resolvedMods,
+      unresolvedMods: pkg.counts.unresolvedMods,
+      installedMods: mods.length,
+    },
+    warnings: pkg.warnings.filter((text) => !text.includes('设置文件无法归属')),
+  }
+}
+
+/** 把启用列表写回本机 ModsConfig.xml；只改 activeMods。 */
+export function writeLiveActiveMods(packageIds, options = {}) {
+  const opts = resolveLiveOptions(options)
+  const configPaths = resolveConfigPaths(opts.configDir)
+  const modsConfigPath = path.join(configPaths.configDir, 'ModsConfig.xml')
+  const originalBuffer = fs.readFileSync(modsConfigPath)
+  const hadBom = originalBuffer.length >= 3 && originalBuffer[0] === 0xef && originalBuffer[1] === 0xbb && originalBuffer[2] === 0xbf
+  const originalXml = originalBuffer.toString('utf8').replace(/^\uFEFF/, '')
+  const nextXml = patchActiveModsXml(originalXml, packageIds)
+  const nextBuffer = hadBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(nextXml, 'utf8')]) : Buffer.from(nextXml, 'utf8')
+  fs.writeFileSync(modsConfigPath, nextBuffer)
+  return { originalXml: nextXml, activeMods: parseModsConfigXml(nextXml).activeMods, modsConfigPath }
+}
+
 function defaultOutputPath() {
   const now = new Date()
   const p = (n) => String(n).padStart(2, '0')
@@ -863,9 +1496,7 @@ export function main(argv = process.argv.slice(2)) {
   }
 
   if (!opts.configDir) {
-    const found = userConfigDirCandidates().find(
-      (dir) => fs.existsSync(path.join(dir, 'Config', 'ModsConfig.xml')) || fs.existsSync(path.join(dir, 'ModsConfig.xml')),
-    )
+    const found = findDefaultConfigDir()
     if (!found) {
       throw new Error(
         '未找到 RimWorld 用户配置文件夹，请用 --config-dir 指定（Windows 通常为 %USERPROFILE%\\AppData\\LocalLow\\Ludeon Studios\\RimWorld by Ludeon Studios）。',

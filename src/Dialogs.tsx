@@ -3,7 +3,24 @@ import { isModifiedSetting } from './data'
 import { computeDiff } from './logic'
 import { DiffView } from './DiffView'
 import { FormError } from './motion.tsx'
+import type { ModImageMode } from './liveModIcons'
+import { settingToggleLabel, uiCopy } from './uiCopy'
+import { useUiCopy, useUiLanguage } from './uiLanguage'
 import type { Combo, ConfigState, ModInfo } from './types'
+
+const SAVE_NAME_PREVIEW_LIMIT = 8
+
+/** 保存对话框只列出前几个模组名，其余收成「等 N 个模组」。 */
+function summarizeSaveModNames(ids: string[], byId: Record<string, ModInfo>, language: string): string {
+  const copy = uiCopy(language)
+  const names = ids.map((id) => byId[id]?.name ?? id)
+  if (names.length <= SAVE_NAME_PREVIEW_LIMIT) return names.join(' → ')
+  return copy.saveMoreMods(names.slice(0, SAVE_NAME_PREVIEW_LIMIT).join(' → '), names.length)
+}
+
+function comboDisplayName(combo: Combo, language: string): string {
+  return combo.id === 'local-current' ? uiCopy(language).localCurrentCombo : combo.name
+}
 
 export function SaveComboDialog({
   combos,
@@ -26,6 +43,8 @@ export function SaveComboDialog({
   /** overwriteId 有值时覆盖对应已有组合（沿用原名称与备注，只替换配置与更新时间）。 */
   onSave: (name: string, overwriteId?: string) => void
 }) {
+  const copy = useUiCopy()
+  const language = useUiLanguage()
   const [name, setName] = useState(defaultName ?? '')
   const [error, setError] = useState('')
   const [pendingOverwrite, setPendingOverwrite] = useState<Combo | null>(null)
@@ -47,7 +66,7 @@ export function SaveComboDialog({
     for (const s of mod.settings) {
       const value = config.settings[`${mod.id}:${s.key}`] ?? s.defaultValue
       if (isModifiedSetting(mod.id, s.key, value, mods)) {
-        modifiedSettings.push(`${mod.name} · ${s.label}：${value}`)
+        modifiedSettings.push(`${mod.name} · ${s.label}：${settingToggleLabel(value, language)}`)
       }
     }
   }
@@ -78,7 +97,7 @@ export function SaveComboDialog({
       return
     }
     if (!trimmed) {
-      setError('请填写组合名称。')
+      setError(copy.needComboName)
       return
     }
     onSave(trimmed)
@@ -130,9 +149,9 @@ export function SaveComboDialog({
           aria-labelledby="save-combo-title"
           aria-hidden={pendingOverwrite ? true : undefined}
         >
-          <h2 id="save-combo-title">保存当前配置为组合</h2>
+          <h2 id="save-combo-title">{copy.saveComboTitle}</h2>
           <div className="field" ref={fieldRef}>
-            <label htmlFor="save-combo-name">组合名称</label>
+            <label htmlFor="save-combo-name">{copy.comboName}</label>
             <div className="combo-name-field">
               <input
                 ref={inputRef}
@@ -156,14 +175,14 @@ export function SaveComboDialog({
                 }}
                 onFocus={() => setSuggestOpen(true)}
                 onKeyDown={handleKeyDown}
-                placeholder="输入名称，或从下拉中选择已有组合"
+                placeholder={copy.comboNamePlaceholder}
               />
               {showSuggest && (
                 <ul
                   className="select-menu combo-suggest"
                   role="listbox"
                   id="save-combo-suggestions"
-                  aria-label="已有组合"
+                  aria-label={copy.existingCombos}
                 >
                   {suggestions.map((c, i) => {
                     const selected = c.name === trimmed
@@ -181,9 +200,9 @@ export function SaveComboDialog({
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => chooseSuggestion(c)}
                         >
-                          <span className="combo-suggest-name">{c.name}</span>
+                          <span className="combo-suggest-name">{comboDisplayName(c, language)}</span>
                           <span className="combo-suggest-meta">
-                            更新于 {c.updatedAt} · {c.config.enabled.length} 个 mod
+                            {copy.comboOptionMeta(c.updatedAt, c.config.enabled.length)}
                           </span>
                         </button>
                       </li>
@@ -194,25 +213,25 @@ export function SaveComboDialog({
             </div>
             <span className="muted small save-target-note">
               {overwriteCombo
-                ? `「${overwriteCombo.name}」已存在（更新于 ${overwriteCombo.updatedAt}），保存将覆盖它；点击下方按钮后会先弹出确认提示。`
-                : '输入新名称则新建组合；也可输入关键字匹配已有组合并点选覆盖。'}
+                ? copy.overwriteHint(comboDisplayName(overwriteCombo, language), overwriteCombo.updatedAt)
+                : copy.saveNameHint}
             </span>
           </div>
           <FormError message={error} />
           <div className="save-preview">
             <div className="diff-title">
-              {overwriteCombo ? `将覆盖「${overwriteCombo.name}」的配置` : '将保存的内容'}
+              {overwriteCombo ? copy.willOverwrite(comboDisplayName(overwriteCombo, language)) : copy.willSave}
             </div>
             <p className="save-summary">
-              启用 {config.enabled.length} 个模组，按当前加载顺序：
+              {copy.saveEnabledList(config.enabled.length)}
             </p>
             <p className="save-modlist">
               {config.enabled.length > 0
-                ? config.enabled.map((id) => modById[id]?.name ?? id).join(' → ')
-                : '（未启用任何模组）'}
+                ? summarizeSaveModNames(config.enabled, modById, language)
+                : copy.noneEnabledShort}
             </p>
             <p className="save-summary">
-              已修改的设置：{modifiedSettings.length > 0 ? '' : '无'}
+              {copy.modifiedSettings}{modifiedSettings.length > 0 ? '' : copy.noneShort}
             </p>
             {modifiedSettings.length > 0 && (
               <ul className="diff-list">
@@ -223,7 +242,7 @@ export function SaveComboDialog({
             )}
             {writeTarget && (
               <p className="save-summary">
-                已连接本机目录：保存时会把启用列表与加载顺序写入本机 {writeTarget}；模组设置仅保存在本应用组合中。
+                {copy.saveWritesLocal(writeTarget)}
               </p>
             )}
           </div>
@@ -233,10 +252,10 @@ export function SaveComboDialog({
               className={`btn ${overwriteCombo ? 'btn-warn' : 'btn-primary'}`}
               onClick={submit}
             >
-              {overwriteCombo ? '覆盖已有组合' : '保存为组合'}
+              {overwriteCombo ? copy.overwriteExisting : copy.saveAsCombo}
             </button>
             <button type="button" className="btn" onClick={onCancel}>
-              取消
+              {copy.cancel}
             </button>
           </div>
         </div>
@@ -250,19 +269,19 @@ export function SaveComboDialog({
             aria-labelledby="overwrite-combo-title"
             aria-describedby="overwrite-combo-desc"
           >
-            <h2 id="overwrite-combo-title">确认覆盖组合「{pendingOverwrite.name}」？</h2>
+            <h2 id="overwrite-combo-title">{copy.confirmOverwriteTitle(comboDisplayName(pendingOverwrite, language))}</h2>
             <p id="overwrite-combo-desc">
-              「{pendingOverwrite.name}」原来的启用项、顺序和设置将被当前配置替换，更新时间改为现在。此操作无法撤销。
+              {copy.confirmOverwriteBody(comboDisplayName(pendingOverwrite, language))}
             </p>
             <p className="muted">
-              当前配置：启用 {config.enabled.length} 个模组，
+              {copy.currentConfigEnabled(config.enabled.length)}
               {modifiedSettings.length > 0
-                ? `已修改 ${modifiedSettings.length} 项设置。`
-                : '没有已修改的设置。'}
+                ? copy.modifiedSettingsCount(modifiedSettings.length)
+                : copy.noModifiedSettings}
             </p>
             <div className="modal-actions">
               <button type="button" className="btn btn-warn" onClick={confirmOverwrite}>
-                确认覆盖
+                {copy.confirmOverwrite}
               </button>
               <button
                 type="button"
@@ -270,7 +289,7 @@ export function SaveComboDialog({
                 autoFocus
                 onClick={() => setPendingOverwrite(null)}
               >
-                取消
+                {copy.cancel}
               </button>
             </div>
           </div>
@@ -285,6 +304,7 @@ export function SwitchPreviewDialog({
   currentConfig,
   mods,
   writeTarget,
+  imageMode = 'icon',
   closing = false,
   onCancel,
   onConfirm,
@@ -294,10 +314,13 @@ export function SwitchPreviewDialog({
   mods: ModInfo[]
   /** 已连接本机目录时显示：确认同时写回该文件。 */
   writeTarget?: string
+  imageMode?: ModImageMode
   closing?: boolean
   onCancel: () => void
   onConfirm: () => void
 }) {
+  const copy = useUiCopy()
+  const language = useUiLanguage()
   const diff = computeDiff(currentConfig, combo.config, mods)
   return (
     <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="presentation">
@@ -307,20 +330,20 @@ export function SwitchPreviewDialog({
         aria-modal="true"
         aria-labelledby="preview-title"
       >
-        <h2 id="preview-title">切换到「{combo.name}」</h2>
-        <p className="muted">确认后立即生效；生效后可用「撤销」回到切换前的配置。</p>
+        <h2 id="preview-title">{copy.switchToNamed(comboDisplayName(combo, language))}</h2>
+        <p className="muted">{copy.switchConfirmHint}</p>
         {writeTarget && (
           <p className="muted">
-            已连接本机目录：确认后会把启用列表与加载顺序写入本机 {writeTarget}；模组设置仅保存在本应用组合中。
+            {copy.switchWritesLocal(writeTarget)}
           </p>
         )}
-        <DiffView diff={diff} />
+        <DiffView diff={diff} imageMode={imageMode} />
         <div className="modal-actions">
           <button type="button" className="btn btn-primary" onClick={onConfirm}>
-            确认切换
+            {copy.confirmSwitch}
           </button>
           <button type="button" className="btn" onClick={onCancel}>
-            取消
+            {copy.cancel}
           </button>
         </div>
       </div>
@@ -343,25 +366,27 @@ export function DirtyPromptDialog({
   onDiscard: () => void
   onCancel: () => void
 }) {
+  const copy = useUiCopy()
+  const language = useUiLanguage()
   return (
     <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="presentation">
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="dirty-title">
-        <h2 id="dirty-title">当前有未保存的改动</h2>
+        <h2 id="dirty-title">{copy.unsavedChangesTitle}</h2>
         <p>
           {via === 'voice'
-            ? '切换后，当前未保存的启用项、顺序或设置改动会被覆盖。'
-            : `切换到「${combo.name}」前，当前未保存的改动会被覆盖。`}
+            ? copy.switchWillOverwrite
+            : copy.switchNamedWillOverwrite(comboDisplayName(combo, language))}
         </p>
-        <p className="muted">要先把它保存成一套组合，再继续吗？</p>
+        <p className="muted">{copy.saveBeforeSwitch}</p>
         <div className="modal-actions modal-actions-stack">
           <button type="button" className="btn btn-primary" onClick={onSaveCurrent}>
-            保存当前为组合
+            {copy.saveCurrentCombo}
           </button>
           <button type="button" className="btn btn-warn" onClick={onDiscard}>
-            放弃改动并继续切换
+            {copy.discardAndSwitch}
           </button>
           <button type="button" className="btn" onClick={onCancel}>
-            取消
+            {copy.cancel}
           </button>
         </div>
       </div>

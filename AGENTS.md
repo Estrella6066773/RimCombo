@@ -1,6 +1,6 @@
-# RimDeck 协作约定
+# 环组协作约定
 
-本仓库是 RimDeck 的独立项目仓库，issue 存放在 GitHub Issues（`Estrella6066773/RimDeck`），用 `gh` CLI 操作。
+本仓库是环组（环世界模组组合管理器）的独立项目仓库。中文名里的「组」取自「组合」，英文正式名是 RimCombo。issue 存放在 GitHub Issues（`Estrella6066773/RimDeck`），用 `gh` CLI 操作。
 
 ## 标签
 

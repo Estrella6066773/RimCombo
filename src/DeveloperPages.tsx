@@ -21,6 +21,8 @@ import type {
     WorkshopEntry,
     WorkshopMedia,
 } from './types'
+import { uiCopyDev, type UiCopyDev } from './uiCopyDev'
+import { useUiCopy, useUiCopyDev, useUiLanguage } from './uiLanguage'
 
 interface ConfirmRequest {
     title: string
@@ -38,6 +40,7 @@ function ActionConfirmDialog({
     request: ConfirmRequest | null
     onClose: () => void
 }) {
+    const copy = useUiCopyDev()
     const presence = usePresenceValue(request, MOTION.dur5)
     const titleId = useId()
     if (!presence.mounted || !presence.value) return null
@@ -56,7 +59,7 @@ function ActionConfirmDialog({
                         {req.confirmLabel}
                     </button>
                     <button type="button" className="btn" autoFocus onClick={onClose}>
-                        取消
+                        {copy.cancel}
                     </button>
                 </div>
             </div>
@@ -79,6 +82,7 @@ function StudioTutorial({
     intro: ReactNode
     sections: TutorialSection[]
 }) {
+    const copy = useUiCopy()
     const [open, setOpen] = useState(false)
     const presence = usePresence(open, MOTION.dur5)
     const titleId = useId()
@@ -103,10 +107,10 @@ function StudioTutorial({
             <button
                 type="button"
                 className="btn btn-small studio-help-btn"
-                aria-label={`打开「${title}」教程`}
+                aria-label={copy.openTutorial(title)}
                 aria-haspopup="dialog"
                 aria-expanded={open}
-                title="教程"
+                title={copy.tutorial}
                 onClick={() => setOpen(true)}
             >
                 ?
@@ -127,7 +131,7 @@ function StudioTutorial({
                         >
                             <div className="tutorial-head">
                                 <div>
-                                    <div className="eyebrow">教程</div>
+                                    <div className="eyebrow">{copy.tutorial}</div>
                                     <h2 id={titleId}>{title}</h2>
                                 </div>
                                 <button
@@ -136,7 +140,7 @@ function StudioTutorial({
                                     className="btn btn-small tutorial-close"
                                     onClick={() => setOpen(false)}
                                 >
-                                    关闭
+                                    {copy.close}
                                 </button>
                             </div>
                             <p className="tutorial-intro">{intro}</p>
@@ -174,149 +178,159 @@ const EMPTY_WORKSHOP_MEDIA: WorkshopMedia = { gallery: [] }
 
 export type DevModuleKey = 'package' | 'workshop'
 
-const DEV_MODULES: { id: DevModuleKey; label: string }[] = [
-    { id: 'package', label: '模组资料' },
-    { id: 'workshop', label: '创意工坊' },
-]
+const DEV_MODULE_IDS: DevModuleKey[] = ['package', 'workshop']
 
-const WORKSPACE_TUTORIAL = {
-    intro: (
-        <>
-            开发者先选择自己的模组工作区，再按模组管理内容。模组包资料（<code>About/</code>
-            目录）与创意工坊条目（Steam）是两套独立数据，互不覆盖。
-        </>
-    ),
-    sections: [
-        {
-            heading: '工作区',
-            items: [
-                <>
-                    <strong>演示工作区</strong>：使用模拟数据，不读写真实文件，仍可体验全部界面与模拟上传。
-                </>,
-                <>
-                    <strong>本地工作区</strong>：选择包含 <code>About/About.xml</code>{' '}
-                    的模组文件夹，直接读写本机 <code>About/</code> 资料；所有读写仅在本机浏览器内完成（需要
-                    Chromium / Edge）。
-                </>,
-            ],
-        },
-        {
-            heading: '组织方式',
-            items: [
-                '左侧选择模组，右侧在「模组资料」与「创意工坊」间切换；切换模组保留当前模块，切换模块保留当前模组。',
-                '有未保存草稿的模组会在左侧列表、模块按钮和页面导航同步显示「未保存」提示。',
-            ],
-        },
-        {
-            heading: '边界',
-            items: [
-                '写入 About/ 或上传前都会弹出确认对话框，取消不会改变任何状态。',
-                '创意工坊文案草稿保存在本浏览器，不写入模组包；上传为模拟操作，不连接真实 Steam。',
-            ],
-        },
-    ] satisfies TutorialSection[],
+function workspaceTutorial(copy: UiCopyDev) {
+    return {
+        intro: (
+            <>
+                {copy.workspaceIntroBefore}
+                <code>About/</code>
+                {copy.workspaceIntroMid}
+            </>
+        ),
+        sections: [
+            {
+                heading: copy.headingWorkspace,
+                items: [
+                    <>
+                        <strong>{copy.demoWorkspaceStrong}</strong>
+                        {copy.demoWorkspaceRest}
+                    </>,
+                    <>
+                        <strong>{copy.localWorkspaceStrong}</strong>
+                        {copy.localWorkspaceBefore}
+                        <code>About/About.xml</code>
+                        {copy.localWorkspaceMid}
+                        <code>About/</code>
+                        {copy.localWorkspaceEnd}
+                    </>,
+                ],
+            },
+            {
+                heading: copy.headingOrganize,
+                items: [copy.organizeSwitch, copy.organizeUnsaved],
+            },
+            {
+                heading: copy.headingBoundary,
+                items: [copy.boundaryConfirm, copy.boundaryDraft],
+            },
+        ] satisfies TutorialSection[],
+    }
 }
 
-const PACKAGE_TUTORIAL = {
-    intro: (
-        <>
-            这里编辑模组包内置的资料（<code>About/</code> 目录），会随模组文件夹一起分发；与「创意工坊」条目的标题和多语言简介相互独立。
-        </>
-    ),
-    sections: [
-        {
-            heading: '字段与文件',
-            items: [
-                <>
-                    模组标题 → <code>About/About.xml</code> 的 <code>&lt;name&gt;</code>。
-                </>,
-                <>
-                    模组简介 → <code>About/About.xml</code> 的 <code>&lt;description&gt;</code>
-                    ，换行会保留。
-                </>,
-                <>
-                    图标 → <code>About/ModIcon.png</code>，用于游戏内模组列表与预览；建议正方形 PNG，不超过
-                    2 MB。
-                </>,
-                <>
-                    封面 → <code>About/Preview.png</code>，模组预览封面；建议横向 16:9 PNG，不超过
-                    8 MB。
-                </>,
-            ],
-        },
-        {
-            heading: '图片校验与预览',
-            items: [
-                '选择图片时会校验 PNG 文件头、尺寸与大小。',
-                '图标不是正方形时会给出提示，但不会阻止选择。',
-                '右栏实时预览游戏内列表的图标、标题、版本作者与简介。',
-            ],
-        },
-        {
-            heading: '保存与草稿',
-            items: [
-                '修改后底部显示「未保存草稿」，切换模组后草稿仍会保留。',
-                '点「保存模组资料」先弹出确认框，列出将要写入的文件；「放弃修改」恢复为已保存内容。',
-                <>
-                    本地工作区确认后写回所选文件夹，只替换 <code>About.xml</code> 的{' '}
-                    <code>name</code> / <code>description</code>，保留 CDATA、注释与其他字段。
-                </>,
-                '演示工作区确认后只更新当前页面，不写入磁盘。',
-            ],
-        },
-    ] satisfies TutorialSection[],
+function packageTutorial(copy: UiCopyDev) {
+    return {
+        intro: (
+            <>
+                {copy.packageIntroBefore}
+                <code>About/</code>
+                {copy.packageIntroAfter}
+            </>
+        ),
+        sections: [
+            {
+                heading: copy.headingFields,
+                items: [
+                    <>
+                        {copy.packageTitleBefore}
+                        <code>About/About.xml</code>
+                        {copy.packageTitleMid}
+                        <code>&lt;name&gt;</code>
+                        {copy.packageTitleEnd}
+                    </>,
+                    <>
+                        {copy.packageDescBefore}
+                        <code>About/About.xml</code>
+                        {copy.packageDescMid}
+                        <code>&lt;description&gt;</code>
+                        {copy.packageDescEnd}
+                    </>,
+                    <>
+                        {copy.packageIconBefore}
+                        <code>About/ModIcon.png</code>
+                        {copy.packageIconAfter}
+                    </>,
+                    <>
+                        {copy.packageCoverBefore}
+                        <code>About/Preview.png</code>
+                        {copy.packageCoverAfter}
+                    </>,
+                ],
+            },
+            {
+                heading: copy.headingImageCheck,
+                items: [copy.imageCheckPng, copy.imageCheckSquare, copy.imageCheckPreview],
+            },
+            {
+                heading: copy.headingSaveDraft,
+                items: [
+                    copy.saveDraftUnsaved,
+                    copy.saveDraftConfirm,
+                    <>
+                        {copy.saveDraftLocalBefore}
+                        <code>About.xml</code>
+                        {copy.saveDraftLocalMid}
+                        <code>name</code> / <code>description</code>
+                        {copy.saveDraftLocalEnd}
+                    </>,
+                    copy.saveDraftDemo,
+                ],
+            },
+        ] satisfies TutorialSection[],
+    }
 }
 
-const WORKSHOP_TUTORIAL = {
-    intro: (
-        <>
-            这里维护发布到 Steam 创意工坊的标题与多语言简介；草稿保存在本浏览器，与「模组资料」的{' '}
-            <code>About.xml</code> 相互独立。上传为模拟操作，不连接真实 Steam。
-        </>
-    ),
-    sections: [
-        {
-            heading: '多语言与主字段',
-            items: [
-                '用「编辑语言」下拉在 Steam 支持的 29 种语言间切换，不提供「新增语言」。',
-                '默认语言决定 Steam 主标题与主简介；其余已填写内容的语言以 BBCode 分节附在主简介之后。',
-                '「设为默认语言」切换主语言；「清空该语言」只清除当前非默认语言的文案。',
-                <>
-                    「从模组资料填入」手动复制 <code>About.xml</code>{' '}
-                    当前标题与简介作为起点，不会自动同步。
-                </>,
-            ],
-        },
-        {
-            heading: '文案与预览',
-            items: [
-                '标题上限 128 字节；主字段简介上限 8000 字节，按 UTF-8 字节计数（含 BBCode）。',
-                '简介按 Steam BBCode 规则渲染（如 [h2]小节[/h2]、[b]加粗[/b]、[list][*]…[/list]），换行保留，不支持 Markdown / HTML。',
-                '「创意工坊简介」输入窗口顶部可切换「原文 / 预览」：原文编辑实际提交的 BBCode，预览在同一窗口内查看渲染效果。',
-                '右栏可切换「当前编辑语言 / 发布主字段」，并始终按 Steam 规则渲染简介。',
-                '未知或 Steam 不渲染的标签会按原样显示，并在下方提示。',
-            ],
-        },
-        {
-            heading: '图片',
-            items: [
-                <>
-                    主预览图：PNG / JPG，建议 1024×1024 正方形，至少 512×512，小于 1 MB；可一键使用「模组资料」中的{' '}
-                    <code>About/Preview.png</code> 作为主预览图。
-                </>,
-                '额外截图：PNG / JPG / GIF，每张小于 1 MB；可设为主预览、调整顺序或移除。',
-            ],
-        },
-        {
-            heading: '检查与上传',
-            items: [
-                '底部列出上传前检查项（文案完整度、字节上限、素材使用权确认、Package ID 等）；存在未通过项时上传按钮禁用。',
-                '演示工作区还会检查版本号格式、模组资料已保存且简介不少于 10 字、前置依赖已启用；本地工作区使用真实 About.xml 中的 Package ID。',
-                '可通过「复制简介」「导出上传包」获取内容；上传前须确认素材使用权，上传为模拟流程，失败不会修改本地数据。',
-                '勾选「演示：让下一次上传模拟失败」可走查失败与重试恢复。',
-            ],
-        },
-    ] satisfies TutorialSection[],
+function workshopTutorial(copy: UiCopyDev) {
+    return {
+        intro: (
+            <>
+                {copy.workshopIntroBefore}
+                <code>About.xml</code>
+                {copy.workshopIntroAfter}
+            </>
+        ),
+        sections: [
+            {
+                heading: copy.headingLangMain,
+                items: [
+                    copy.workshopLangSwitch,
+                    copy.workshopDefaultLang,
+                    copy.workshopSetDefault,
+                    <>
+                        {copy.workshopFillBefore}
+                        <code>About.xml</code>
+                        {copy.workshopFillAfter}
+                    </>,
+                ],
+            },
+            {
+                heading: copy.headingCopyPreview,
+                items: [
+                    copy.workshopByteLimit,
+                    copy.workshopBbcode,
+                    copy.workshopSourcePreview,
+                    copy.workshopPreviewMode,
+                    copy.workshopUnknownTags,
+                ],
+            },
+            {
+                heading: copy.headingImages,
+                items: [
+                    <>
+                        {copy.workshopCoverBefore}
+                        <code>About/Preview.png</code>
+                        {copy.workshopCoverAfter}
+                    </>,
+                    copy.workshopGallery,
+                ],
+            },
+            {
+                heading: copy.headingCheckUpload,
+                items: [copy.workshopChecks, copy.workshopDemoChecks, copy.workshopExport, copy.workshopFailDemo],
+            },
+        ] satisfies TutorialSection[],
+    }
 }
 
 export function DeveloperWorkspace({
@@ -360,6 +374,8 @@ export function DeveloperWorkspace({
     config: ConfigState
     onGoMods: () => void
 }) {
+    const copy = useUiCopyDev()
+    const tutorial = workspaceTutorial(copy)
     const [picking, setPicking] = useState(false)
     const [wsError, setWsError] = useState('')
     const localSupported = canUseLocalWorkspace()
@@ -376,7 +392,7 @@ export function DeveloperWorkspace({
         try {
             await onPickLocalWorkspace()
         } catch (err) {
-            setWsError((err as Error)?.message ?? '无法打开所选文件夹。')
+            setWsError((err as Error)?.message ?? copy.openFolderFailed)
         } finally {
             setPicking(false)
         }
@@ -386,30 +402,30 @@ export function DeveloperWorkspace({
         <div className="stack">
             <section className="panel">
                 <div className="section-head">
-                    <h2>模组管理</h2>
+                    <h2>{copy.modManage}</h2>
                     <div className="section-head-side">
                         <span className={`pill ${workspaceKind === 'local' ? 'pill-ok' : 'pill-plain'}`}>
-                            {workspaceKind === 'local' ? '本地工作区 · 真实读写' : '演示工作区 · 模拟数据'}
+                            {workspaceKind === 'local' ? copy.localWorkspaceLive : copy.demoWorkspaceSim}
                         </span>
                         <StudioTutorial
-                            title="模组管理"
-                            intro={WORKSPACE_TUTORIAL.intro}
-                            sections={WORKSPACE_TUTORIAL.sections}
+                            title={copy.modManage}
+                            intro={tutorial.intro}
+                            sections={tutorial.sections}
                         />
                     </div>
                 </div>
                 <div className="dev-workspace-bar">
                     <div className="dev-workspace-current">
-                        <span className="eyebrow">当前工作区</span>
+                        <span className="eyebrow">{copy.currentWorkspace}</span>
                         <strong>
                             {workspaceKind === 'local'
-                                ? workspaceFolderName ?? '本地模组文件夹'
-                                : '演示模组（模拟数据）'}
+                                ? workspaceFolderName ?? copy.localModFolder
+                                : copy.demoMods}
                         </strong>
                     </div>
                     {workspaceKind === 'local' ? (
                         <button type="button" className="btn" onClick={onLeaveLocalWorkspace}>
-                            返回演示工作区
+                            {copy.backToDemo}
                         </button>
                     ) : (
                         <button
@@ -418,13 +434,13 @@ export function DeveloperWorkspace({
                             disabled={picking || !localSupported}
                             onClick={() => void pickWorkspace()}
                         >
-                            {picking ? '正在读取文件夹…' : '选择本地模组工作区…'}
+                            {picking ? copy.readingFolder : copy.pickLocalWorkspace}
                         </button>
                     )}
                 </div>
                 {!localSupported && workspaceKind === 'demo' && (
                     <p className="muted small">
-                        当前浏览器不支持选择并写入本地文件夹；本地工作区需要 Chromium / Edge 浏览器。演示工作区仍可体验全部界面。
+                        {copy.workspaceUnsupported}
                     </p>
                 )}
                 <FormError message={wsError} />
@@ -432,13 +448,13 @@ export function DeveloperWorkspace({
 
             {!mod ? (
                 <section className="panel">
-                    <p className="muted">当前工作区没有可管理的模组。</p>
+                    <p className="muted">{copy.noMods}</p>
                 </section>
             ) : (
                 <div className="dev-workspace">
-                    <aside className="panel dev-list-panel dev-mod-list" aria-label="选择要管理的模组">
-                        <h2 className="dev-panel-title">模组（{mods.length}）</h2>
-                        <div className="dev-list" role="group" aria-label="选择要管理的模组">
+                    <aside className="panel dev-list-panel dev-mod-list" aria-label={copy.pickMod}>
+                        <h2 className="dev-panel-title">{copy.modCount(mods.length)}</h2>
+                        <div className="dev-list" role="group" aria-label={copy.pickMod}>
                             {mods.map((m) => {
                                 const active = m.id === mod.id
                                 const dirtyItem = dirtyFor(m)
@@ -462,7 +478,7 @@ export function DeveloperWorkspace({
                                                 v{m.version} · {m.author}
                                             </span>
                                         </span>
-                                        {dirtyItem && <span className="dev-item-flag">未保存</span>}
+                                        {dirtyItem && <span className="dev-item-flag">{copy.unsaved}</span>}
                                     </button>
                                 )
                             })}
@@ -470,7 +486,7 @@ export function DeveloperWorkspace({
                     </aside>
 
                     <div className="dev-workspace-main">
-                        <section className="panel dev-module-panel" aria-label={`${mod.name} 的内容模块`}>
+                        <section className="panel dev-module-panel" aria-label={copy.contentModules(mod.name)}>
                             <div className="dev-editor-head">
                                 <div className="dev-editor-title">
                                     <ModIcon
@@ -484,9 +500,9 @@ export function DeveloperWorkspace({
                                         <p className="muted small">
                                             v{mod.version} · {mod.author} ·{' '}
                                             {mod.origin === 'local'
-                                                ? `本地文件夹 ${mod.folderName}`
-                                                : '演示模组'}
-                                            {dirtyFor(mod) ? ' · 模组资料有未保存改动' : ''}
+                                                ? copy.localFolder(mod.folderName ?? '')
+                                                : copy.demoMod}
+                                            {dirtyFor(mod) ? copy.packageUnsaved : ''}
                                         </p>
                                     </div>
                                 </div>
@@ -494,21 +510,21 @@ export function DeveloperWorkspace({
                             <div
                                 className="dev-module-tabs"
                                 role="group"
-                                aria-label={`${mod.name} 的内容模块`}
+                                aria-label={copy.contentModules(mod.name)}
                             >
-                                {DEV_MODULES.map((m) => {
-                                    const active = m.id === module
+                                {DEV_MODULE_IDS.map((id) => {
+                                    const active = id === module
                                     return (
                                         <button
-                                            key={m.id}
+                                            key={id}
                                             type="button"
                                             className={`btn btn-small dev-module-tab${active ? ' btn-primary' : ''}`}
                                             aria-pressed={active}
-                                            onClick={() => onSelectModule(m.id)}
+                                            onClick={() => onSelectModule(id)}
                                         >
-                                            {m.label}
-                                            {m.id === 'package' && dirtyFor(mod) && (
-                                                <span className="dev-tab-flag">未保存</span>
+                                            {id === 'package' ? copy.modulePackage : copy.moduleWorkshop}
+                                            {id === 'package' && dirtyFor(mod) && (
+                                                <span className="dev-tab-flag">{copy.unsaved}</span>
                                             )}
                                         </button>
                                     )
@@ -574,6 +590,9 @@ function PackageModule({
     onChange: (draft: DevPackage) => void
     onSave: (modId: string, draft: DevPackage) => Promise<void>
 }) {
+    const copy = useUiCopyDev()
+    const language = useUiLanguage()
+    const tutorial = packageTutorial(copy)
     const [error, setError] = useState('')
     const [saving, setSaving] = useState(false)
     const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
@@ -587,7 +606,7 @@ function PackageModule({
         if (!file) return
         setError('')
         try {
-            const validated = await validatePngFile(file, kind)
+            const validated = await validatePngFile(file, kind, language)
             const url = URL.createObjectURL(validated.blob)
             const image: DevImage = {
                 url,
@@ -600,18 +619,18 @@ function PackageModule({
             }
             onChange({ ...draft, [kind]: image })
         } catch (err) {
-            setError((err as Error)?.message ?? '无法读取所选图片。')
+            setError((err as Error)?.message ?? copy.readImageFailed)
         }
     }
 
     function requestSave() {
         if (!dirty || saving) return
         if (!name) {
-            setError('请填写模组标题（写入 About.xml 的 name）。')
+            setError(copy.needTitle)
             return
         }
         if (!description) {
-            setError('请填写模组简介（写入 About.xml 的 description）。')
+            setError(copy.needDescription)
             return
         }
         setError('')
@@ -624,8 +643,8 @@ function PackageModule({
         if (coverChanged) changedFiles.push('About/Preview.png')
         const nextDraft: DevPackage = { ...draft, name, description }
         setConfirmRequest({
-            title: '保存模组包资料？',
-            confirmLabel: isLocal ? '确认写入本地文件' : '确认保存（演示）',
+            title: copy.savePackageTitle,
+            confirmLabel: isLocal ? copy.confirmWriteLocal : copy.confirmSaveDemo,
             tone: 'primary',
             onConfirm: () => {
                 setConfirmRequest(null)
@@ -634,7 +653,7 @@ function PackageModule({
                     try {
                         await onSave(mod.id, nextDraft)
                     } catch (err) {
-                        setError((err as Error)?.message ?? '写入失败，未完成保存。')
+                        setError((err as Error)?.message ?? copy.writeFailed)
                     } finally {
                         setSaving(false)
                     }
@@ -643,8 +662,7 @@ function PackageModule({
             body: (
                 <div className="dev-confirm-body">
                     <p>
-                        这些更改属于<strong>模组包内置资料</strong>，将写入「{mod.name}」的 About/
-                        目录；不会改动「创意工坊」模块的标题与简介草稿。
+                        {copy.savePackageLead}<strong>{copy.savePackageStrong}</strong>{copy.savePackageMid}「{mod.name}」{copy.savePackageEnd}
                     </p>
                     <dl className="dev-kv">
                         {aboutChanged && (
@@ -653,13 +671,13 @@ function PackageModule({
                                 <dd>
                                     {name !== saved.name && (
                                         <span>
-                                            标题：{saved.name} → {name}
+                                            {copy.titleChange(saved.name, name)}
                                             <br />
                                         </span>
                                     )}
                                     {description !== saved.description && (
                                         <span>
-                                            简介：{saved.description.length} → {description.length} 字符
+                                            {copy.descChange(saved.description.length, description.length)}
                                         </span>
                                     )}
                                 </dd>
@@ -669,7 +687,7 @@ function PackageModule({
                             <div>
                                 <dt>About/ModIcon.png</dt>
                                 <dd>
-                                    新图标：{draft.icon.width}×{draft.icon.height} ·{' '}
+                                    {copy.newIcon(draft.icon.width, draft.icon.height)}
                                     {formatBytes(draft.icon.size)}
                                 </dd>
                             </div>
@@ -678,19 +696,19 @@ function PackageModule({
                             <div>
                                 <dt>About/Preview.png</dt>
                                 <dd>
-                                    新封面：{draft.cover.width}×{draft.cover.height} ·{' '}
+                                    {copy.newCover(draft.cover.width, draft.cover.height)}
                                     {formatBytes(draft.cover.size)}
                                 </dd>
                             </div>
                         )}
                     </dl>
                     <p className="muted small">
-                        将写入 {changedFiles.join('、')}。
+                        {copy.willWrite(changedFiles.join(copy.filesJoiner))}
                         {isLocal
-                            ? '确认后直接写入所选本地模组文件夹；只替换 About.xml 的 name / description，保留其余字段，也不会改动其他文件。'
-                            : '演示工作区：更改只保存在当前页面，不会写入磁盘。'}
+                            ? copy.writeLocalHint
+                            : copy.writeDemoHint}
                     </p>
-                    <p className="muted small">点「取消」不会改变任何状态。</p>
+                    <p className="muted small">{copy.cancelKeepsState}</p>
                 </div>
             ),
         })
@@ -704,24 +722,24 @@ function PackageModule({
     const iconSquare = !draft.icon || draft.icon.width === draft.icon.height
 
     return (
-        <section className="panel studio-panel package-studio" aria-label={`${mod.name} 的模组资料`}>
+        <section className="panel studio-panel package-studio" aria-label={copy.packageAria(mod.name)}>
             <header className="studio-head">
                 <div className="studio-heading">
-                    <h2>模组资料</h2>
-                    <span className="pill pill-plain">模组包内置 · About/</span>
+                    <h2>{copy.modulePackage}</h2>
+                    <span className="pill pill-plain">{copy.packageBadge}</span>
                 </div>
                 <StudioTutorial
-                    title="模组资料"
-                    intro={PACKAGE_TUTORIAL.intro}
-                    sections={PACKAGE_TUTORIAL.sections}
+                    title={copy.modulePackage}
+                    intro={tutorial.intro}
+                    sections={tutorial.sections}
                 />
             </header>
 
             <div className="studio-grid">
-                <section className="studio-compose" aria-label="编辑模组包文案与图片">
+                <section className="studio-compose" aria-label={copy.editPackage}>
                     <label className="field" htmlFor={`pkg-name-${mod.id}`}>
                         <span className="studio-field-head">
-                            <span>模组标题</span>
+                            <span>{copy.modTitle}</span>
                         </span>
                         <input
                             id={`pkg-name-${mod.id}`}
@@ -736,8 +754,8 @@ function PackageModule({
                     </label>
                     <label className="field" htmlFor={`pkg-desc-${mod.id}`}>
                         <span className="studio-field-head">
-                            <span>模组简介</span>
-                            <span className="studio-counter">{draft.description.length} 个字符</span>
+                            <span>{copy.modDescription}</span>
+                            <span className="studio-counter">{copy.charCount(draft.description.length)}</span>
                         </span>
                         <textarea
                             id={`pkg-desc-${mod.id}`}
@@ -753,9 +771,9 @@ function PackageModule({
                         />
                     </label>
 
-                    <div className="studio-media" role="group" aria-label="模组包图片">
+                    <div className="studio-media" role="group" aria-label={copy.packageImages}>
                         <div className="studio-media-head">
-                            <h3>图片</h3>
+                            <h3>{copy.images}</h3>
                         </div>
                         <input
                             ref={iconInputRef}
@@ -783,13 +801,13 @@ function PackageModule({
                             {draft.icon ? (
                                 <li className="studio-tile">
                                     <div className="studio-tile-thumb is-contain">
-                                        <img src={draft.icon.url} alt="模组图标预览" />
-                                        <span className="studio-tile-badge">图标</span>
+                                        <img src={draft.icon.url} alt={copy.iconPreviewAlt} />
+                                        <span className="studio-tile-badge">{copy.icon}</span>
                                     </div>
                                     <div className="studio-tile-info">
                                         <strong title="About/ModIcon.png">ModIcon.png</strong>
                                         <span className="muted small">
-                                            {draft.icon.staged ? '新选择' : '已设置'} ·{' '}
+                                            {draft.icon.staged ? copy.newlySelected : copy.alreadySet} ·{' '}
                                             {draft.icon.width}×{draft.icon.height} ·{' '}
                                             {formatBytes(draft.icon.size)}
                                         </span>
@@ -798,11 +816,11 @@ function PackageModule({
                                         <button
                                             type="button"
                                             className="btn btn-small"
-                                            aria-label="选择 PNG 替换图标"
+                                            aria-label={copy.replaceIcon}
                                             disabled={saving}
                                             onClick={() => iconInputRef.current?.click()}
                                         >
-                                            替换
+                                            {copy.replace}
                                         </button>
                                     </div>
                                 </li>
@@ -817,7 +835,7 @@ function PackageModule({
                                         <span className="studio-tile-add-icon" aria-hidden="true">
                                             ＋
                                         </span>
-                                        <span>选择图标</span>
+                                        <span>{copy.pickIcon}</span>
                                     </button>
                                 </li>
                             )}
@@ -826,14 +844,14 @@ function PackageModule({
                                     <div className="studio-tile-thumb">
                                         <img
                                             src={draft.cover.url}
-                                            alt={`${draft.name || mod.name} 的模组封面预览`}
+                                            alt={copy.coverPreviewAlt(draft.name || mod.name)}
                                         />
-                                        <span className="studio-tile-badge">封面</span>
+                                        <span className="studio-tile-badge">{copy.cover}</span>
                                     </div>
                                     <div className="studio-tile-info">
                                         <strong title="About/Preview.png">Preview.png</strong>
                                         <span className="muted small">
-                                            {draft.cover.staged ? '新选择' : '已设置'} ·{' '}
+                                            {draft.cover.staged ? copy.newlySelected : copy.alreadySet} ·{' '}
                                             {draft.cover.width}×{draft.cover.height} ·{' '}
                                             {formatBytes(draft.cover.size)}
                                         </span>
@@ -842,11 +860,11 @@ function PackageModule({
                                         <button
                                             type="button"
                                             className="btn btn-small"
-                                            aria-label="选择 PNG 替换封面"
+                                            aria-label={copy.replaceCover}
                                             disabled={saving}
                                             onClick={() => coverInputRef.current?.click()}
                                         >
-                                            替换
+                                            {copy.replace}
                                         </button>
                                     </div>
                                 </li>
@@ -861,24 +879,23 @@ function PackageModule({
                                         <span className="studio-tile-add-icon" aria-hidden="true">
                                             ＋
                                         </span>
-                                        <span>选择封面</span>
+                                        <span>{copy.pickCover}</span>
                                     </button>
                                 </li>
                             )}
                         </ul>
                         {!iconSquare && draft.icon && (
                             <p className="small studio-media-note studio-media-warn">
-                                图标不是正方形（{draft.icon.width}×{draft.icon.height}
-                                ），游戏内可能被缩放显示。
+                                {copy.iconNotSquare(draft.icon.width, draft.icon.height)}
                             </p>
                         )}
                     </div>
                 </section>
 
-                <section className="studio-preview" aria-label="游戏内列表预览">
+                <section className="studio-preview" aria-label={copy.inGamePreview}>
                     <div className="studio-preview-head">
                         <div className="studio-preview-title">
-                            <h3>游戏内列表预览</h3>
+                            <h3>{copy.inGamePreview}</h3>
                         </div>
                     </div>
                     <div className="package-preview-frame">
@@ -891,10 +908,10 @@ function PackageModule({
                             />
                             <div className="package-preview-info">
                                 <div className="package-preview-crumb">
-                                    RimWorld <span aria-hidden="true">›</span> 模组列表
+                                    RimWorld <span aria-hidden="true">›</span> {copy.modList}
                                 </div>
                                 <div className="package-preview-name">
-                                    {draft.name.trim() || '未命名模组'}
+                                    {draft.name.trim() || copy.unnamedMod}
                                 </div>
                                 <div className="muted small">
                                     v{mod.version} · {mod.author}
@@ -902,21 +919,21 @@ function PackageModule({
                             </div>
                         </div>
                         <div className="package-preview-desc">
-                            <div className="package-preview-desc-head">描述</div>
-                            <p>{draft.description.trim() || '（简介为空）'}</p>
+                            <div className="package-preview-desc-head">{copy.description}</div>
+                            <p>{draft.description.trim() || copy.emptyDescription}</p>
                         </div>
                     </div>
                 </section>
             </div>
 
-            <footer className="studio-footer package-save" aria-label="保存模组资料">
+            <footer className="studio-footer package-save" aria-label={copy.savePackage}>
                 <div className="studio-footer-head">
                     <div className="studio-footer-title">
-                        <h3>保存</h3>
+                        <h3>{copy.save}</h3>
                         {dirty ? (
-                            <span className="pill pill-warn">● 未保存草稿</span>
+                            <span className="pill pill-warn">{copy.unsavedDraft}</span>
                         ) : (
-                            <span className="pill pill-ok">✓ 已保存</span>
+                            <span className="pill pill-ok">{copy.saved}</span>
                         )}
                     </div>
                     <div className="studio-footer-actions">
@@ -926,7 +943,7 @@ function PackageModule({
                             disabled={!dirty || saving}
                             onClick={requestSave}
                         >
-                            {saving ? '正在写入…' : '保存模组资料'}
+                            {saving ? copy.writing : copy.savePackage}
                         </button>
                         <button
                             type="button"
@@ -934,7 +951,7 @@ function PackageModule({
                             disabled={!dirty || saving}
                             onClick={resetDraft}
                         >
-                            放弃修改
+                            {copy.discardChanges}
                         </button>
                     </div>
                 </div>
@@ -1043,8 +1060,10 @@ function buildWorkshopUploadPackage(
     draft: WorkshopDraft,
     media: WorkshopMedia,
     isLocal: boolean,
+    language: string,
     workshopId?: string,
 ) {
+    const copy = uiCopyDev(language)
     const localizations = localizedWorkshopEntries(draft).map((entry) => ({
         lang: entry.lang,
         language: languageLabel(entry.lang),
@@ -1057,12 +1076,12 @@ function buildWorkshopUploadPackage(
         format: 'rimdeck-workshop-upload',
         formatVersion: 1,
         exportedAt: new Date().toISOString(),
-        note: 'RimDeck 原型导出的合规上传包：不包含任何 Steam 登录信息，也不会自动上传。',
+        note: copy.exportNote,
         target: {
             platform: 'steam_workshop',
             mode: 'manual',
             workshopId: workshopId ?? null,
-            targetNote: 'Steam 创意工坊条目只有一组标题与简介字段，没有按语言区分的原生字段。',
+            targetNote: copy.exportTargetNote,
         },
         mod: {
             packageId: mod.packageId,
@@ -1074,13 +1093,13 @@ function buildWorkshopUploadPackage(
             aboutXml: 'About/About.xml',
             icon: 'About/ModIcon.png',
             cover: 'About/Preview.png',
-            note: '图片与 About.xml 位于模组文件夹内，本 JSON 只引用路径。',
+            note: copy.exportImageNote,
         },
         steamFields: {
             title: main?.title ?? '',
             description: composeWorkshopDescription(draft),
             defaultLanguage: draft.defaultLang,
-            note: 'title 与 description 可作为创意工坊主字段；其余语言的标题与简介已分节附在 description 末尾。',
+            note: copy.exportMainNote,
         },
         localizations,
         workshopImages: {
@@ -1098,12 +1117,12 @@ function buildWorkshopUploadPackage(
                 height: image.height,
                 size: image.size,
             })),
-            note: '创意工坊图片由发布者另行上传；本 JSON 只记录文件名与尺寸，不包含图片数据。',
+            note: copy.exportMediaNote,
         },
         sourcePackage: {
             name: mod.name,
             description: mod.description,
-            note: '模组包内置资料，仅供参考；请以 About/ 下的实际文件为准。',
+            note: copy.exportPackageNote,
         },
     }
 }
@@ -1146,6 +1165,10 @@ function WorkshopModule({
     onGoPackage: () => void
     onGoMods: () => void
 }) {
+    const copy = useUiCopyDev()
+    const playerCopy = useUiCopy()
+    const language = useUiLanguage()
+    const tutorial = workshopTutorial(copy)
     const [rightsAck, setRightsAck] = useState(false)
     const [failNext, setFailNext] = useState(false)
     const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
@@ -1251,7 +1274,7 @@ function WorkshopModule({
         if (!file) return
         setMediaError('')
         try {
-            const validated = await validateWorkshopImageFile(file, 'cover')
+            const validated = await validateWorkshopImageFile(file, 'cover', language)
             const image: DevImage = {
                 url: URL.createObjectURL(validated.blob),
                 fileName: file.name || 'workshop-cover.png',
@@ -1263,7 +1286,7 @@ function WorkshopModule({
             onMediaChange({ ...media, cover: image })
             setSelectedMediaUrl(null)
         } catch (err) {
-            setMediaError((err as Error)?.message ?? '无法读取所选图片。')
+            setMediaError((err as Error)?.message ?? copy.readImageFailed)
         }
     }
 
@@ -1274,7 +1297,7 @@ function WorkshopModule({
         const errors: string[] = []
         for (const file of files) {
             try {
-                const validated = await validateWorkshopImageFile(file, 'gallery')
+                const validated = await validateWorkshopImageFile(file, 'gallery', language)
                 added.push({
                     url: URL.createObjectURL(validated.blob),
                     fileName: file.name || 'workshop-preview.png',
@@ -1284,7 +1307,7 @@ function WorkshopModule({
                     staged: true,
                 })
             } catch (err) {
-                errors.push(`${file.name}：${(err as Error)?.message ?? '无法读取图片。'}`)
+                errors.push(`${file.name}：${(err as Error)?.message ?? copy.readImageFailedShort}`)
             }
         }
         if (added.length > 0) onMediaChange({ ...media, gallery: [...media.gallery, ...added] })
@@ -1323,104 +1346,100 @@ function WorkshopModule({
     const checks: PublishCheck[] = [
         {
             id: 'workshop-title',
-            label: '创意工坊默认语言标题已填写',
+            label: copy.checkDefaultTitle,
             ok: !!defaultEntry?.title.trim(),
             detail: defaultEntry
-                ? `默认语言：${languageLabel(defaultEntry.lang)}；Steam 主标题使用这一项。`
-                : '还没有任何语言条目。',
+                ? copy.defaultLangTitle(languageLabel(defaultEntry.lang))
+                : copy.noLangEntries,
         },
         {
             id: 'workshop-title-bytes',
-            label: '创意工坊默认语言标题不超过 128 字节',
+            label: copy.checkTitleBytes,
             ok:
                 !!defaultEntry?.title.trim() &&
                 utf8ByteLength(defaultEntry.title.trim()) <= 128,
             detail: defaultEntry?.title.trim()
-                ? `当前 ${utf8ByteLength(defaultEntry.title.trim())} / 128 字节（Steam 按 UTF-8 字节计数，中文约 3 字节/字）。`
-                : '默认语言标题为空。',
+                ? copy.titleBytesDetail(utf8ByteLength(defaultEntry.title.trim()))
+                : copy.defaultTitleEmpty,
         },
         {
             id: 'workshop-desc',
-            label: '创意工坊默认语言简介已填写',
+            label: copy.checkDefaultDesc,
             ok: !!defaultEntry?.description.trim(),
             detail: defaultEntry
-                ? `当前 ${defaultEntry.description.trim().length} 个字符；其余语言会以分节形式附在主简介末尾。`
-                : '还没有任何语言条目。',
+                ? copy.defaultDescDetail(defaultEntry.description.trim().length)
+                : copy.noLangEntries,
         },
         {
             id: 'workshop-desc-bytes',
-            label: '创意工坊主字段简介不超过 8000 字节',
+            label: copy.checkDescBytes,
             ok: utf8ByteLength(composeWorkshopDescription(workshopDraft)) <= 8000,
-            detail: `当前 ${utf8ByteLength(composeWorkshopDescription(workshopDraft))} / 8000 字节（含 BBCode 与其余语言分节；Steam 按 UTF-8 字节计数）。`,
+            detail: copy.descBytesDetail(utf8ByteLength(composeWorkshopDescription(workshopDraft))),
         },
         {
             id: 'workshop-languages',
-            label: '已填写语言的标题与简介都已填完',
+            label: copy.checkLangComplete,
             ok: incompleteEntries.length === 0,
             detail:
                 incompleteEntries.length === 0
                     ? localizedEntries.length > 0
-                        ? `已填写 ${localizedEntries.length} 种语言：${localizedEntries
-                              .map((e) => languageLabel(e.lang))
-                              .join('、')}；其余语言未填写，不会进入上传包。`
-                        : '还没有填写任何语言的标题或简介。'
-                    : `以下语言只填了一部分：${incompleteEntries
-                          .map((e) => languageLabel(e.lang))
-                          .join('、')}。`,
+                        ? copy.langsFilled(localizedEntries.length, localizedEntries.map((e) => languageLabel(e.lang)).join(copy.filesJoiner))
+                        : copy.noLangFilled
+                    : copy.langsIncomplete(incompleteEntries.map((e) => languageLabel(e.lang)).join(copy.filesJoiner)),
         },
         {
             id: 'rights',
-            label: '已确认拥有文案素材的使用权',
+            label: copy.checkRights,
             ok: rightsAck,
             detail: rightsAck
-                ? '已确认有权使用上传/导出的标题、简介与图片素材。'
-                : '请勾选「我确认拥有或有权使用上述文案与图片素材」。',
+                ? copy.rightsOk
+                : copy.rightsNeed,
         },
     ]
 
     if (isLocal) {
         checks.push({
             id: 'package-id',
-            label: '模组包 Package ID 格式有效',
+            label: copy.checkPackageId,
             ok: /^[a-z0-9]+(\.[a-z0-9]+)+$/i.test(mod.packageId),
-            detail: `来自 About/About.xml：${mod.packageId || '（未填写）'}`,
+            detail: copy.packageIdFrom(mod.packageId || copy.emptyValue),
         })
     } else {
         checks.push(
             {
                 id: 'version',
-                label: '版本号格式有效',
+                label: copy.checkVersion,
                 ok: /^v?\d+\.\d+\.\d+$/.test(mod.version.trim()),
-                detail: `当前版本 v${mod.version || '（未填写）'}；需使用「主.次.修订」格式。`,
+                detail: copy.versionDetail(mod.version || copy.emptyValue),
             },
             {
                 id: 'description',
-                label: '模组资料已保存且简介不少于 10 字',
+                label: copy.checkSavedDesc,
                 ok: !packageDirty && savedPackage.description.trim().length >= 10,
                 detail: packageDirty
-                    ? '模组资料存在未保存的改动，请先到「模组资料」保存后再上传。'
+                    ? copy.packageDirty
                     : savedPackage.description.trim().length < 10
-                      ? 'About.xml 的简介为空或少于 10 个字符，请先在「模组资料」补充。'
-                      : `About.xml 简介已保存，共 ${savedPackage.description.trim().length} 个字符。`,
-                actionLabel: '去模组资料',
+                      ? copy.packageDescShort
+                      : copy.packageDescOk(savedPackage.description.trim().length),
+                actionLabel: copy.goPackage,
                 onAction: onGoPackage,
             },
             {
                 id: 'dependencies',
-                label: '前置依赖已启用',
+                label: copy.checkDeps,
                 ok: missingDeps.length === 0,
                 detail:
                     !meta || meta.dependencies.length === 0
-                        ? '此模组没有声明前置依赖。'
+                        ? copy.noDeps
                         : missingDeps.length === 0
-                          ? `已声明依赖：${depNames(meta.dependencies)}（均已启用）。`
-                          : `以下依赖尚未启用：${depNames(missingDeps)}。请先在「Mod」页启用。`,
-                actionLabel: missingDeps.length > 0 ? '去 Mod 页启用' : undefined,
+                          ? copy.depsOk(depNames(meta.dependencies))
+                          : copy.depsMissing(depNames(missingDeps)),
+                actionLabel: missingDeps.length > 0 ? copy.goMods : undefined,
                 onAction: missingDeps.length > 0 ? onGoMods : undefined,
             },
             {
                 id: 'package-id',
-                label: 'Package ID 格式有效',
+                label: copy.checkPackageIdShort,
                 ok: /^[a-z0-9]+(\.[a-z0-9]+)+$/i.test(packageId),
                 detail: `Package ID：${packageId}`,
             },
@@ -1441,12 +1460,12 @@ function WorkshopModule({
         const entry = entryByLang.get(lang.id)
         const stateText =
             lang.id === workshopDraft.defaultLang
-                ? '默认语言'
+                ? copy.defaultLang
                 : !isWorkshopEntryFilled(entry)
-                  ? '未填写'
+                  ? copy.unfilled
                   : isWorkshopEntryComplete(entry)
-                    ? '已填写'
-                    : '未填完'
+                    ? copy.filled
+                    : copy.incomplete
         return { id: lang.id, value: `${lang.label} · ${stateText}` }
     })
     const previewTitleRaw =
@@ -1463,9 +1482,9 @@ function WorkshopModule({
     const activeDescBytes = utf8ByteLength(activeEntry?.description ?? '')
     const unsupportedTags = findUnsupportedBBCodeTags(previewDescription)
     const mediaItems = [
-        ...(media.cover ? [{ role: '主预览图', image: media.cover }] : []),
+        ...(media.cover ? [{ role: copy.mainPreview, image: media.cover }] : []),
         ...media.gallery.map((image, index) => ({
-            role: `额外预览图 ${index + 1}`,
+            role: copy.extraPreview(index + 1),
             image,
         })),
     ]
@@ -1475,10 +1494,10 @@ function WorkshopModule({
         media.gallery[0]
     const coverIssues: string[] = []
     if (media.cover) {
-        if (media.cover.width !== media.cover.height) coverIssues.push('不是正方形')
+        if (media.cover.width !== media.cover.height) coverIssues.push(copy.notSquare)
         const minSide = Math.min(media.cover.width, media.cover.height)
-        if (minSide < 512) coverIssues.push('最小边小于 512px')
-        else if (minSide < 1024) coverIssues.push('小于推荐的 1024×1024')
+        if (minSide < 512) coverIssues.push(copy.minSide512)
+        else if (minSide < 1024) coverIssues.push(copy.below1024)
     }
 
     function startUpload() {
@@ -1490,8 +1509,8 @@ function WorkshopModule({
     function openConfirm() {
         if (!canUpload) return
         setConfirmRequest({
-            title: '确认上传到 Steam 创意工坊？',
-            confirmLabel: '确认上传（模拟）',
+            title: copy.confirmUploadTitle,
+            confirmLabel: copy.confirmUpload,
             tone: 'primary',
             onConfirm: () => {
                 setConfirmRequest(null)
@@ -1500,27 +1519,27 @@ function WorkshopModule({
             body: (
                 <div className="dev-confirm-body">
                     <p>
-                        即将把「{mod.name}」的<strong>创意工坊文案</strong>上传到{' '}
-                        <strong>Steam 创意工坊</strong>。这是原型中的<strong>模拟上传</strong>
-                        ，不会连接真实创意工坊、不会发送任何文件，也不会改动模组包或文案草稿。
+                        {copy.uploadLead}「{mod.name}」{copy.uploadLeadMid}<strong>{copy.uploadStrong}</strong>{copy.uploadTo}
+                        <strong>{copy.uploadSteam}</strong>{copy.uploadSim}<strong>{copy.uploadSimStrong}</strong>
+                        {copy.uploadSimEnd}
                     </p>
                     <dl className="dev-kv">
                         <div>
-                            <dt>上传目标</dt>
-                            <dd>Steam 创意工坊（模拟）</dd>
+                            <dt>{copy.uploadTarget}</dt>
+                            <dd>{copy.uploadTargetValue}</dd>
                         </div>
                         <div>
-                            <dt>创意工坊条目</dt>
+                            <dt>{copy.workshopEntry}</dt>
                             <dd>
                                 {workshopId
-                                    ? `已有条目 ${workshopId}`
-                                    : '首次上传将创建新条目（模拟）'}
+                                    ? copy.existingEntry(workshopId)
+                                    : copy.firstUpload}
                             </dd>
                         </div>
                         <div>
-                            <dt>标题（主字段）</dt>
+                            <dt>{copy.titleMain}</dt>
                             <dd>
-                                {defaultEntry?.title.trim() || '（未填写）'}
+                                {defaultEntry?.title.trim() || copy.emptyValue}
                                 <span className="muted small">
                                     {' '}
                                     · {defaultEntry ? languageLabel(defaultEntry.lang) : ''}
@@ -1528,28 +1547,28 @@ function WorkshopModule({
                             </dd>
                         </div>
                         <div>
-                            <dt>简介（主字段）</dt>
+                            <dt>{copy.descMain}</dt>
                             <dd>
-                                默认语言正文
+                                {copy.defaultBody}
                                 {otherLanguageCount > 0
-                                    ? ` + 其余 ${otherLanguageCount} 种语言分节`
-                                    : '（未填写其他语言）'}
+                                    ? copy.otherLangSections(otherLanguageCount)
+                                    : copy.noOtherLang}
                             </dd>
                         </div>
                         <div>
-                            <dt>创意工坊图片</dt>
+                            <dt>{copy.workshopImages}</dt>
                             <dd>
                                 {media.cover
-                                    ? `主预览图：${media.cover.fileName}（${media.cover.width}×${media.cover.height}，${formatBytes(media.cover.size)}）`
-                                    : '尚未设置主预览图'}
+                                    ? copy.coverSummary(media.cover.fileName, media.cover.width, media.cover.height, formatBytes(media.cover.size))
+                                    : copy.noCover}
                                 {media.gallery.length > 0
-                                    ? `；额外预览 ${media.gallery.length} 张。`
-                                    : '；没有额外预览图。'}
+                                    ? copy.extraCount(media.gallery.length)
+                                    : copy.noExtra}
                             </dd>
                         </div>
                     </dl>
                     <p className="muted small">
-                        点「取消」不会改变任何状态；确认后只推进模拟进度，不发送网络请求。
+                        {copy.uploadCancelHint}
                     </p>
                 </div>
             ),
@@ -1558,23 +1577,23 @@ function WorkshopModule({
 
     function copyDescription() {
         if (!composedDescription.trim()) {
-            setStatusNote('简介为空，没有可复制的内容。')
+            setStatusNote(copy.nothingToCopy)
             return
         }
         if (!navigator.clipboard?.writeText) {
-            setStatusNote('当前环境无法访问剪贴板，请改用「导出上传包」。')
+            setStatusNote(copy.clipboardUnavailable)
             return
         }
         void navigator.clipboard
             .writeText(composedDescription)
-            .then(() => setStatusNote('已复制创意工坊主字段简介（含其余语言分节）。'))
+            .then(() => setStatusNote(copy.copiedDesc))
             .catch(() =>
-                setStatusNote('复制失败：请检查浏览器剪贴板权限，或改用「导出上传包」。'),
+                setStatusNote(copy.copyFailed),
             )
     }
 
     function exportPackage() {
-        const data = buildWorkshopUploadPackage(mod, workshopDraft, media, isLocal, workshopId)
+        const data = buildWorkshopUploadPackage(mod, workshopDraft, media, isLocal, language, workshopId)
         const blob = new Blob([JSON.stringify(data, null, 2)], {
             type: 'application/json',
         })
@@ -1588,29 +1607,29 @@ function WorkshopModule({
         anchor.remove()
         window.setTimeout(() => URL.revokeObjectURL(url), 1000)
         setStatusNote(
-            '已导出上传包 JSON（包含默认语言主字段、各语言草稿、创意工坊图片清单与 Package ID）。',
+            copy.exportedPack,
         )
     }
 
     return (
-        <section className="panel studio-panel" aria-label={`${mod.name} 的创意工坊条目编辑`}>
+        <section className="panel studio-panel" aria-label={copy.workshopAria(mod.name)}>
             <header className="studio-head">
                 <div className="studio-heading">
-                    <h2>创意工坊条目</h2>
-                    <span className="pill pill-plain">独立草稿 · 模拟上传</span>
+                    <h2>{copy.workshopEntry}</h2>
+                    <span className="pill pill-plain">{copy.workshopBadge}</span>
                 </div>
                 <StudioTutorial
-                    title="创意工坊条目"
-                    intro={WORKSHOP_TUTORIAL.intro}
-                    sections={WORKSHOP_TUTORIAL.sections}
+                    title={copy.workshopEntry}
+                    intro={tutorial.intro}
+                    sections={tutorial.sections}
                 />
             </header>
 
             <div className="studio-grid">
-                <section className="studio-compose" aria-label="编辑创意工坊文案与图片">
+                <section className="studio-compose" aria-label={copy.editWorkshop}>
                     <div className="workshop-lang-bar">
                         <div className="workshop-lang-picker">
-                            <span className="workshop-lang-label">编辑语言</span>
+                            <span className="workshop-lang-label">{copy.editLanguage}</span>
                             <AnimatedSelect
                                 value={langOptions.find((o) => o.id === effectiveLang)?.value ?? activeLabel}
                                 options={langOptions.map((o) => o.value)}
@@ -1620,7 +1639,7 @@ function WorkshopModule({
                                     setStatusNote('')
                                     setActiveLang(found.id)
                                 }}
-                                ariaLabel="选择要编辑的语言"
+                                ariaLabel={copy.pickLanguage}
                                 ariaDescribedBy={`ws-lang-summary-${mod.id}`}
                             />
                         </div>
@@ -1631,7 +1650,7 @@ function WorkshopModule({
                                     className="btn btn-small"
                                     onClick={() => setDefaultLang(effectiveLang)}
                                 >
-                                    设为默认语言
+                                    {copy.setAsDefault}
                                 </button>
                             )}
                             <button
@@ -1639,7 +1658,7 @@ function WorkshopModule({
                                 className="btn btn-small"
                                 onClick={() => fillFromPackage(effectiveLang)}
                             >
-                                从模组资料填入
+                                {copy.fillFromPackage}
                             </button>
                             {!activeIsDefault && isWorkshopEntryFilled(activeEntry) && (
                                 <button
@@ -1650,20 +1669,20 @@ function WorkshopModule({
                                         clearLanguage(effectiveLang)
                                     }}
                                 >
-                                    清空该语言
+                                    {copy.clearLanguage}
                                 </button>
                             )}
                         </div>
                     </div>
                     <p id={`ws-lang-summary-${mod.id}`} className="muted small workshop-lang-summary">
-                        已填写 {localizedEntries.length} 种语言
+                        {copy.filledLangCount(localizedEntries.length)}
                     </p>
 
                     <label className="field" htmlFor={`ws-title-${mod.id}-${effectiveLang}`}>
                         <span className="studio-field-head">
-                            <span>创意工坊标题</span>
+                            <span>{copy.workshopTitle}</span>
                             <span className={`studio-counter${activeTitleBytes > 128 ? ' is-over' : ''}`}>
-                                {activeTitleBytes} / 128 字节
+                                {copy.bytesOf(activeTitleBytes, 128)}
                             </span>
                         </span>
                         <input
@@ -1679,32 +1698,32 @@ function WorkshopModule({
                     <div className="field">
                         <div className="studio-field-head">
                             <span id={`ws-desc-label-${mod.id}-${effectiveLang}`}>
-                                创意工坊简介
+                                {copy.workshopDescription}
                             </span>
                             <span className={`studio-counter${activeDescBytes > 8000 ? ' is-over' : ''}`}>
-                                {activeDescBytes} / 8000 字节
+                                {copy.bytesOf(activeDescBytes, 8000)}
                             </span>
                         </div>
                         <div className="workshop-desc-shell">
                             <div className="workshop-desc-shell-bar">
-                                <div className="workshop-seg" role="group" aria-label="简介显示方式">
+                                <div className="workshop-seg" role="group" aria-label={copy.descDisplay}>
                                     <button
                                         type="button"
                                         className={`btn btn-small${descEditView === 'source' ? ' btn-primary' : ''}`}
                                         aria-pressed={descEditView === 'source'}
-                                        title="编辑提交给 Steam 的 BBCode 原文"
+                                        title={copy.sourceTitle}
                                         onClick={() => setDescEditView('source')}
                                     >
-                                        原文
+                                        {copy.source}
                                     </button>
                                     <button
                                         type="button"
                                         className={`btn btn-small${descEditView === 'preview' ? ' btn-primary' : ''}`}
                                         aria-pressed={descEditView === 'preview'}
-                                        title="按 Steam BBCode 规则渲染后的显示效果"
+                                        title={copy.previewTitle}
                                         onClick={() => setDescEditView('preview')}
                                     >
-                                        预览
+                                        {copy.preview}
                                     </button>
                                 </div>
                             </div>
@@ -1729,18 +1748,18 @@ function WorkshopModule({
                                     tabIndex={0}
                                 >
                                     {(activeEntry?.description ?? '').trim() ? (
-                                        renderBBCode(activeEntry?.description ?? '')
+                                        renderBBCode(activeEntry?.description ?? '', language)
                                     ) : (
-                                        <p className="muted">（简介为空）</p>
+                                        <p className="muted">{copy.emptyDescription}</p>
                                     )}
                                 </div>
                             )}
                         </div>
                     </div>
 
-                    <div className="studio-media" role="group" aria-label="创意工坊图片">
+                    <div className="studio-media" role="group" aria-label={copy.workshopImages}>
                         <div className="studio-media-head">
-                            <h3>图片</h3>
+                            <h3>{copy.images}</h3>
                         </div>
                         <input
                             ref={coverInputRef}
@@ -1769,8 +1788,8 @@ function WorkshopModule({
                             {media.cover ? (
                                 <li className="studio-tile is-cover">
                                     <div className="studio-tile-thumb">
-                                        <img src={media.cover.url} alt="创意工坊主预览图" />
-                                        <span className="studio-tile-badge">主预览</span>
+                                        <img src={media.cover.url} alt={copy.workshopCoverAlt} />
+                                        <span className="studio-tile-badge">{copy.mainPreviewBadge}</span>
                                     </div>
                                     <div className="studio-tile-info">
                                         <strong title={media.cover.fileName}>{media.cover.fileName}</strong>
@@ -1783,17 +1802,17 @@ function WorkshopModule({
                                         <button
                                             type="button"
                                             className="btn btn-small"
-                                            aria-label="替换主预览图"
+                                            aria-label={copy.replaceMainPreview}
                                             onClick={() => coverInputRef.current?.click()}
                                         >
-                                            替换
+                                            {copy.replace}
                                         </button>
                                         {savedPackage.cover &&
                                             media.cover?.url !== savedPackage.cover.url && (
                                                 <button
                                                     type="button"
                                                     className="btn btn-small"
-                                                    title="使用「模组资料」中的 About/Preview.png 作为创意工坊主预览图"
+                                                    title={copy.usePackageCoverTitle}
                                                     onClick={() => {
                                                         setMediaError('')
                                                         onMediaChange({
@@ -1803,13 +1822,13 @@ function WorkshopModule({
                                                         setSelectedMediaUrl(null)
                                                     }}
                                                 >
-                                                    使用模组封面
+                                                    {copy.usePackageCover}
                                                 </button>
                                             )}
                                         <button
                                             type="button"
                                             className="btn btn-small"
-                                            aria-label="移除主预览图"
+                                            aria-label={copy.removeMainPreview}
                                             onClick={() => {
                                                 setMediaError('')
                                                 if (selectedMediaUrl === media.cover?.url) {
@@ -1818,7 +1837,7 @@ function WorkshopModule({
                                                 onMediaChange({ ...media, cover: undefined })
                                             }}
                                         >
-                                            移除
+                                            {copy.remove}
                                         </button>
                                     </div>
                                 </li>
@@ -1832,7 +1851,7 @@ function WorkshopModule({
                                         <span className="studio-tile-add-icon" aria-hidden="true">
                                             ＋
                                         </span>
-                                        <span>选择主预览图</span>
+                                        <span>{copy.pickMainPreview}</span>
                                     </button>
                                 </li>
                             )}
@@ -1852,17 +1871,17 @@ function WorkshopModule({
                                         <button
                                             type="button"
                                             className="btn btn-small"
-                                            aria-label={`将 ${image.fileName} 设为主预览图`}
+                                            aria-label={copy.setAsMain(image.fileName)}
                                             onClick={() => setGalleryImageAsCover(image.url)}
                                         >
-                                            设为主预览
+                                            {copy.setAsMainShort}
                                         </button>
                                         <button
                                             type="button"
                                             className="btn btn-small"
                                             disabled={index === 0}
-                                            aria-label={`前移 ${image.fileName}`}
-                                            title="前移"
+                                            aria-label={copy.moveForward(image.fileName)}
+                                            title={copy.moveForwardShort}
                                             onClick={() => moveGalleryImage(index, -1)}
                                         >
                                             ←
@@ -1871,8 +1890,8 @@ function WorkshopModule({
                                             type="button"
                                             className="btn btn-small"
                                             disabled={index === media.gallery.length - 1}
-                                            aria-label={`后移 ${image.fileName}`}
-                                            title="后移"
+                                            aria-label={copy.moveBack(image.fileName)}
+                                            title={copy.moveBackShort}
                                             onClick={() => moveGalleryImage(index, 1)}
                                         >
                                             →
@@ -1880,10 +1899,10 @@ function WorkshopModule({
                                         <button
                                             type="button"
                                             className="btn btn-small"
-                                            aria-label={`移除 ${image.fileName}`}
+                                            aria-label={copy.removeNamed(image.fileName)}
                                             onClick={() => removeGalleryImage(image.url)}
                                         >
-                                            移除
+                                            {copy.remove}
                                         </button>
                                     </div>
                                 </li>
@@ -1897,64 +1916,64 @@ function WorkshopModule({
                                     <span className="studio-tile-add-icon" aria-hidden="true">
                                         ＋
                                     </span>
-                                    <span>添加截图</span>
+                                    <span>{copy.addScreenshot}</span>
                                 </button>
                             </li>
                         </ul>
                         {media.cover &&
                             (coverIssues.length === 0 ? (
                                 <p className="muted small studio-media-note studio-media-ok">
-                                    ✓ 主预览图符合 Steam 推荐规格
+                                    {copy.coverOk}
                                 </p>
                             ) : (
                                 <p className="small studio-media-note studio-media-warn">
-                                    主预览图建议调整：{coverIssues.join('、')}。
+                                    {copy.coverAdjust(coverIssues.join(copy.filesJoiner))}
                                 </p>
                             ))}
                         <FormError message={mediaError} />
                     </div>
                 </section>
 
-                <section className="studio-preview" aria-label="Steam 创意工坊实时预览">
+                <section className="studio-preview" aria-label={copy.livePreviewAria}>
                     <div className="studio-preview-head">
                         <div className="studio-preview-title">
-                            <h3>实时预览</h3>
+                            <h3>{copy.livePreview}</h3>
                             <span className="muted small">
                                 {previewMode === 'language'
-                                    ? `${activeLabel}（${effectiveLang}）`
-                                    : `发布主字段 · ${defaultEntry ? languageLabel(defaultEntry.lang) : ''}`}
+                                    ? `${activeLabel}${playerCopy.parenOpen}${effectiveLang}${playerCopy.parenClose}`
+                                    : copy.publishMain(defaultEntry ? languageLabel(defaultEntry.lang) : '')}
                             </span>
                         </div>
-                        <div className="workshop-seg" role="group" aria-label="预览方式">
+                        <div className="workshop-seg" role="group" aria-label={copy.previewMode}>
                             <button
                                 type="button"
                                 className={`btn btn-small${previewMode === 'language' ? ' btn-primary' : ''}`}
                                 aria-pressed={previewMode === 'language'}
-                                title="仅预览当前正在编辑的语言"
+                                title={copy.previewCurrentTitle}
                                 onClick={() => setPreviewMode('language')}
                             >
-                                当前编辑语言
+                                {copy.previewCurrent}
                             </button>
                             <button
                                 type="button"
                                 className={`btn btn-small${previewMode === 'published' ? ' btn-primary' : ''}`}
                                 aria-pressed={previewMode === 'published'}
-                                title="默认语言作主字段，其余已填写语言以分节附在末尾"
+                                title={copy.previewPublishTitle}
                                 onClick={() => setPreviewMode('published')}
                             >
-                                发布主字段
+                                {copy.previewPublish}
                             </button>
                         </div>
                     </div>
 
-                    <div className="workshop-page" aria-label="Steam 创意工坊条目页预览">
+                    <div className="workshop-page" aria-label={copy.workshopPageAria}>
                         <div className="workshop-page-hero">
                             <div className="workshop-page-media">
                                 <div className="workshop-page-stage">
                                     {activeMedia ? (
                                         <img
                                             src={activeMedia.url}
-                                            alt={`${previewTitle || mod.name} 的创意工坊预览图`}
+                                            alt={copy.workshopPreviewAlt(previewTitle || mod.name)}
                                         />
                                     ) : (
                                         <div className="studio-media-placeholder">
@@ -1965,7 +1984,7 @@ function WorkshopModule({
                                                 src={savedPackage.icon?.url}
                                             />
                                             <strong>{previewTitle || mod.name}</strong>
-                                            <span>尚未添加创意工坊预览图</span>
+                                            <span>{copy.noWorkshopPreview}</span>
                                         </div>
                                     )}
                                 </div>
@@ -1973,7 +1992,7 @@ function WorkshopModule({
                                     <div
                                         className="workshop-page-thumbs"
                                         role="group"
-                                        aria-label="切换预览图"
+                                        aria-label={copy.switchPreview}
                                     >
                                         {mediaItems.map((item) => {
                                             const isActive = activeMedia?.url === item.image.url
@@ -1982,7 +2001,7 @@ function WorkshopModule({
                                                     key={`${item.role}-${item.image.url}`}
                                                     type="button"
                                                     className={`workshop-thumb${isActive ? ' is-active' : ''}`}
-                                                    aria-label={`查看${item.role}：${item.image.fileName}`}
+                                                    aria-label={copy.viewPreview(item.role, item.image.fileName)}
                                                     aria-pressed={isActive}
                                                     onClick={() => setSelectedMediaUrl(item.image.url)}
                                                 >
@@ -1995,27 +2014,27 @@ function WorkshopModule({
                             </div>
                             <div className="workshop-page-info">
                                 <div className="workshop-page-breadcrumb">
-                                    RimWorld <span aria-hidden="true">›</span> 创意工坊
+                                    RimWorld <span aria-hidden="true">›</span> {copy.workshopCrumb}
                                 </div>
                                 <div className="workshop-page-title">
-                                    {previewTitle || '（标题为空）'}
+                                    {previewTitle || copy.emptyTitle}
                                 </div>
                                 {!previewTitle ? (
                                     <div className="workshop-title-diff is-warn">
-                                        标题为空，Steam 创意工坊需要填写标题。
+                                        {copy.titleRequired}
                                     </div>
                                 ) : titleChanged ? (
                                     <div className="workshop-title-diff is-changed">
-                                        <span className="eyebrow">标题变化</span>
+                                        <span className="eyebrow">{copy.titleChanged}</span>
                                         <span className="workshop-title-old">
-                                            {packageTitle || '（模组资料标题为空）'}
+                                            {packageTitle || copy.packageTitleEmpty}
                                         </span>
                                         <span aria-hidden="true">→</span>
                                         <span className="workshop-title-new">{previewTitle}</span>
                                     </div>
                                 ) : (
                                     <div className="workshop-title-diff">
-                                        标题与模组资料原标题一致
+                                        {copy.titleSame}
                                     </div>
                                 )}
                                 <div className="workshop-page-byline">
@@ -2029,20 +2048,20 @@ function WorkshopModule({
                                     <span className="muted small">· v{mod.version}</span>
                                 </div>
                                 <div className="workshop-page-actions">
-                                    <span className="workshop-subscribe-mock">订阅</span>
+                                    <span className="workshop-subscribe-mock">{copy.subscribe}</span>
                                 </div>
                             </div>
                         </div>
                         <div className="workshop-page-desc">
                             <div className="workshop-page-desc-head">
-                                <span>描述</span>
+                                <span>{copy.description}</span>
                             </div>
                             <div className="workshop-page-desc-body">
                                 {previewDescription.trim() ? (
-                                    renderBBCode(previewDescription)
+                                    renderBBCode(previewDescription, language)
                                 ) : (
                                     <p className="muted">
-                                        （简介为空，创意工坊条目页不会显示描述。）
+                                        {copy.emptyWorkshopDesc}
                                     </p>
                                 )}
                             </div>
@@ -2051,15 +2070,15 @@ function WorkshopModule({
 
                     <div className="studio-preview-meta">
                         <span className={titleBytes > 128 ? 'is-over' : ''}>
-                            标题 {titleBytes} / 128 字节
+                            {copy.titleBytes(titleBytes)}
                         </span>
                         <span className={descriptionBytes > 8000 ? 'is-over' : ''}>
-                            简介 {descriptionBytes} / 8000 字节
+                            {copy.descBytes(descriptionBytes)}
                         </span>
                     </div>
                     {unsupportedTags.length > 0 && (
                         <p className="workshop-bbcode-warn" role="status">
-                            以下 BBCode 标签不会被 Steam 渲染，将按原样显示：
+                            {copy.unsupportedTags}
                             {unsupportedTags.map((tag) => (
                                 <code key={tag} className="dev-code small">
                                     [{tag}]
@@ -2070,28 +2089,28 @@ function WorkshopModule({
                 </section>
             </div>
 
-            <footer className="studio-footer" aria-label="创意工坊发布">
+            <footer className="studio-footer" aria-label={copy.publishAria}>
                 <div className="studio-footer-head">
                     <div className="studio-footer-title">
-                        <h3>发布</h3>
+                        <h3>{copy.publish}</h3>
                         <span
                             className={`pill ${failedChecks.length === 0 ? 'pill-ok' : 'pill-warn'}`}
                         >
                             {failedChecks.length === 0
-                                ? `✓ 上传前检查全部通过（${checks.length}/${checks.length}）`
-                                : `! ${failedChecks.length} 项检查未通过`}
+                                ? copy.checksPassed(checks.length)
+                                : copy.checksFailed(failedChecks.length)}
                         </span>
                         <span className="muted small">
-                            Steam 创意工坊（模拟）
-                            {workshopId ? ` · 条目 ${workshopId}` : ' · 首次上传将创建新条目'}
+                            {copy.steamSim}
+                            {workshopId ? copy.entryId(workshopId) : copy.firstUploadShort}
                         </span>
                     </div>
                     <div className="studio-footer-actions">
                         <button type="button" className="btn btn-small" onClick={copyDescription}>
-                            复制简介
+                            {copy.copyDescription}
                         </button>
                         <button type="button" className="btn btn-small" onClick={exportPackage}>
-                            导出上传包
+                            {copy.exportPack}
                         </button>
                         {upload.phase === 'idle' && (
                             <button
@@ -2101,18 +2120,18 @@ function WorkshopModule({
                                 onClick={openConfirm}
                             >
                                 {failedChecks.length > 0
-                                    ? `先修正 ${failedChecks.length} 项未通过检查`
-                                    : '上传到创意工坊（模拟）'}
+                                    ? copy.fixChecks(failedChecks.length)
+                                    : copy.uploadSimBtn}
                             </button>
                         )}
                         {upload.phase === 'uploading' && (
                             <button type="button" className="btn btn-primary" disabled>
-                                正在上传…
+                                {copy.uploading}
                             </button>
                         )}
                         {upload.phase === 'success' && (
                             <button type="button" className="btn" onClick={openConfirm}>
-                                再次上传（模拟）
+                                {copy.uploadAgain}
                             </button>
                         )}
                     </div>
@@ -2127,13 +2146,13 @@ function WorkshopModule({
                 {upload.phase === 'uploading' && (
                     <div className="upload-status" role="status" aria-live="polite">
                         <div className="upload-status-head">
-                            <span>正在上传到 Steam 创意工坊（模拟）…</span>
+                            <span>{copy.uploadingSteam}</span>
                             <span className="upload-percent">{upload.progress}%</span>
                         </div>
                         <div
                             className="upload-progress"
                             role="progressbar"
-                            aria-label="模拟上传进度"
+                            aria-label={copy.uploadProgress}
                             aria-valuemin={0}
                             aria-valuemax={100}
                             aria-valuenow={upload.progress}
@@ -2145,12 +2164,12 @@ function WorkshopModule({
 
                 {upload.phase === 'success' && (
                     <div className="upload-result is-success" role="status">
-                        <strong>✓ 上传成功（模拟）</strong>
+                        <strong>{copy.uploadOk}</strong>
                         <p>
-                            「{mod.name}」的创意工坊条目已上传（模拟）：
+                            {copy.uploadedLead(mod.name)}
                             {defaultEntry
-                                ? `默认语言「${languageLabel(defaultEntry.lang)}」，标题「${defaultEntry.title.trim()}」`
-                                : '默认语言条目为空'}
+                                ? copy.uploadedDetail(languageLabel(defaultEntry.lang), defaultEntry.title.trim())
+                                : copy.defaultEntryEmpty}
                             。
                         </p>
                     </div>
@@ -2158,17 +2177,17 @@ function WorkshopModule({
 
                 {upload.phase === 'error' && (
                     <div className="upload-result is-error" role="alert">
-                        <strong>✕ 上传失败（模拟）</strong>
-                        <p>模拟网络中断：创意工坊未响应。未修改任何数据，可直接重试。</p>
+                        <strong>{copy.uploadFail}</strong>
+                        <p>{copy.uploadFailDetail}</p>
                         <div className="dev-actions">
                             <button type="button" className="btn btn-primary" onClick={startUpload}>
-                                重试上传（模拟）
+                                {copy.retryUpload}
                             </button>
                         </div>
                     </div>
                 )}
 
-                <ul className="workshop-checks" aria-label="上传前检查">
+                <ul className="workshop-checks" aria-label={copy.preUploadChecks}>
                     {checks.map((c) => (
                         <li
                             key={c.id}
@@ -2180,7 +2199,7 @@ function WorkshopModule({
                             </span>
                             <span className="workshop-check-label">{c.label}</span>
                             <span className="workshop-check-status">
-                                {c.ok ? '通过' : '未通过'}
+                                {c.ok ? copy.passed : copy.failed}
                             </span>
                             {!c.ok && (
                                 <div className="workshop-check-extra">
@@ -2204,7 +2223,7 @@ function WorkshopModule({
                     <label className="workshop-toggle-row">
                         <CheckToggle checked={rightsAck} onChange={setRightsAck} />
                         <span className="workshop-toggle-text">
-                            <strong>我确认拥有或有权使用上述文案与图片素材</strong>
+                            <strong>{copy.rightsConfirm}</strong>
                         </span>
                     </label>
                     <label className="workshop-toggle-row is-demo">
@@ -2214,7 +2233,7 @@ function WorkshopModule({
                             onChange={setFailNext}
                         />
                         <span className="workshop-toggle-text muted small">
-                            演示：让下一次上传模拟失败
+                            {copy.failNextUpload}
                         </span>
                     </label>
                 </div>

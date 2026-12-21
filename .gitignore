@@ -15,6 +15,9 @@ dist-ssr
 # 本机游戏配置导出产物（含个人模组设置，不提交）
 exports/
 
+# 程序专属用户数据（组合、设置、草稿），随程序目录携带，不提交
+RimCombo/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

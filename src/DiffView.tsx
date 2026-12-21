@@ -1,5 +1,8 @@
 import { useId, useState, type ReactNode } from 'react'
 import { ModIcon } from './icons'
+import { displayModImageUrl, type ModImageMode } from './liveModIcons'
+import { settingToggleLabel } from './uiCopy'
+import { useUiCopy, useUiLanguage } from './uiLanguage'
 import type { ConfigDiff, SettingChange } from './types'
 
 interface SettingModGroup {
@@ -65,7 +68,15 @@ function DiffSection({
 }
 
 /** 切换预览/语音确认里共用的变更清单。 */
-export function DiffView({ diff }: { diff: ConfigDiff }) {
+export function DiffView({
+  diff,
+  imageMode = 'icon',
+}: {
+  diff: ConfigDiff
+  imageMode?: ModImageMode
+}) {
+  const copy = useUiCopy()
+  const language = useUiLanguage()
   const baseId = useId()
   const [addedOpen, setAddedOpen] = useState(true)
   const [removedOpen, setRemovedOpen] = useState(true)
@@ -73,7 +84,7 @@ export function DiffView({ diff }: { diff: ConfigDiff }) {
   const [expandedMods, setExpandedMods] = useState<ReadonlySet<string>>(() => new Set())
 
   if (!diff.hasChanges) {
-    return <p className="muted">切换后的配置与当前相同，没有启用项、顺序或设置变化。</p>
+    return <p className="muted">{copy.diffUnchanged}</p>
   }
 
   const settingGroups = groupSettingChanges(diff.settingChanges)
@@ -92,7 +103,7 @@ export function DiffView({ diff }: { diff: ConfigDiff }) {
       {diff.added.length > 0 && (
         <DiffSection
           id={`${baseId}-added`}
-          title={`将启用（${diff.added.length}）`}
+          title={copy.willEnable(diff.added.length)}
           open={addedOpen}
           onToggle={() => setAddedOpen((open) => !open)}
         >
@@ -100,7 +111,7 @@ export function DiffView({ diff }: { diff: ConfigDiff }) {
             {diff.added.map((m) => (
               <li key={m.id}>
                 <span className="tag tag-add">+</span>
-                <ModIcon modId={m.id} name={m.name} size={18} /> {m.name}
+                <ModIcon modId={m.id} name={m.name} size={18} src={displayModImageUrl(m, imageMode)} /> {m.name}
                 <span className="muted"> v{m.version}</span>
               </li>
             ))}
@@ -110,7 +121,7 @@ export function DiffView({ diff }: { diff: ConfigDiff }) {
       {diff.removed.length > 0 && (
         <DiffSection
           id={`${baseId}-removed`}
-          title={`将停用（${diff.removed.length}）`}
+          title={copy.willDisable(diff.removed.length)}
           open={removedOpen}
           onToggle={() => setRemovedOpen((open) => !open)}
         >
@@ -118,7 +129,7 @@ export function DiffView({ diff }: { diff: ConfigDiff }) {
             {diff.removed.map((m) => (
               <li key={m.id}>
                 <span className="tag tag-remove">−</span>
-                <ModIcon modId={m.id} name={m.name} size={18} /> {m.name}
+                <ModIcon modId={m.id} name={m.name} size={18} src={displayModImageUrl(m, imageMode)} /> {m.name}
                 <span className="muted"> v{m.version}</span>
               </li>
             ))}
@@ -127,14 +138,14 @@ export function DiffView({ diff }: { diff: ConfigDiff }) {
       )}
       {diff.reordered && (
         <div className="diff-block diff-note">
-          <div className="diff-title">加载顺序</div>
-          <p className="diff-line">将按该组合保存的顺序调整已启用模组的加载顺序。</p>
+          <div className="diff-title">{copy.loadOrder}</div>
+          <p className="diff-line">{copy.loadOrderChange}</p>
         </div>
       )}
       {settingGroups.length > 0 && (
         <DiffSection
           id={`${baseId}-settings`}
-          title={`设置变化（${diff.settingChanges.length}）`}
+          title={copy.settingChanges(diff.settingChanges.length)}
           open={settingsOpen}
           onToggle={() => setSettingsOpen((open) => !open)}
         >
@@ -156,7 +167,7 @@ export function DiffView({ diff }: { diff: ConfigDiff }) {
                     </span>
                     <ModIcon modId={group.modId} name={group.modName} size={18} />
                     <span className="diff-mod-name">{group.modName}</span>
-                    <span className="diff-mod-count">{group.changes.length} 项</span>
+                    <span className="diff-mod-count">{copy.itemsCount(group.changes.length)}</span>
                   </button>
                   <div
                     id={panelId}
@@ -168,8 +179,8 @@ export function DiffView({ diff }: { diff: ConfigDiff }) {
                       <ul className="diff-list diff-mod-setting-list">
                         {group.changes.map((c) => (
                           <li key={c.settingKey}>
-                            {c.label}：{c.from} <span aria-hidden>→</span>
-                            <span className="sr-only">变为</span> {c.to}
+                            {c.label}：{settingToggleLabel(c.from, language)} <span aria-hidden>→</span>
+                            <span className="sr-only">{copy.becomes}</span> {settingToggleLabel(c.to, language)}
                           </li>
                         ))}
                       </ul>

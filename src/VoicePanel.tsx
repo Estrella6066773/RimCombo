@@ -3,6 +3,8 @@ import { computeDiff, matchVoiceCommand } from './logic'
 import { DiffView } from './DiffView'
 import { MOTION } from './motion'
 import { PresenceSwitch } from './motion.tsx'
+import type { ModImageMode } from './liveModIcons'
+import { useUiCopy } from './uiLanguage'
 import type { Combo, ConfigState, ModInfo } from './types'
 
 type Phase =
@@ -25,6 +27,7 @@ export function VoicePanel({
   currentConfig,
   mods,
   dirty,
+  imageMode = 'icon',
   closing = false,
   onClose,
   onConfirm,
@@ -34,11 +37,13 @@ export function VoicePanel({
   currentConfig: ConfigState
   mods: ModInfo[]
   dirty: boolean
+  imageMode?: ModImageMode
   closing?: boolean
   onClose: () => void
   onConfirm: (combo: Combo) => void
   onUseGui: () => void
 }) {
+  const copy = useUiCopy()
   const [phase, setPhase] = useState<Phase>('idle')
   const [matched, setMatched] = useState<Combo | null>(null)
   const [candidates, setCandidates] = useState<Combo[]>([])
@@ -76,7 +81,7 @@ export function VoicePanel({
     setPhase('listening')
   }
 
-  const demoTargets = ['切到测试-B', '切到测试', '切到旧版整合', '帮我改排序']
+  const demoTargets = [copy.voiceDemoSwitchB, copy.voiceDemoSwitch, copy.voiceDemoOld, copy.voiceDemoReorder]
 
   return (
     <div
@@ -86,15 +91,15 @@ export function VoicePanel({
       aria-labelledby="voice-title"
     >
       <div className="voice-header">
-        <h2 id="voice-title">语音切换组合</h2>
-        <button type="button" className="icon-btn" aria-label="关闭语音面板" onClick={onClose}>
+        <h2 id="voice-title">{copy.voiceTitle}</h2>
+        <button type="button" className="icon-btn" aria-label={copy.closeVoice} onClick={onClose}>
           ✕
         </button>
       </div>
 
       <div className="voice-body">
         <p className="muted voice-intro">
-          说「切到某个组合」，例如「切到测试-A」。系统会先显示将要发生的变化，再请你确认。
+          {copy.voiceIntro}
         </p>
 
         <div className="voice-mic-wrap">
@@ -102,16 +107,16 @@ export function VoicePanel({
             type="button"
             className={`mic-btn ${phase === 'listening' ? 'is-listening' : ''}`}
             onClick={startListening}
-            aria-label={phase === 'listening' ? '正在听' : '开始说话'}
+            aria-label={phase === 'listening' ? copy.listening : copy.startTalking}
           >
             <span className="mic-icon" aria-hidden>
               🎙
             </span>
-            <span>{phase === 'listening' ? '正在听…' : '开始说话'}</span>
+            <span>{phase === 'listening' ? copy.listeningEllipsis : copy.startTalking}</span>
           </button>
           {lastHeard && phase !== 'idle' && (
             <p className="voice-heard">
-              识别结果：<strong>{lastHeard}</strong>
+              {copy.heardResult}<strong>{lastHeard}</strong>
             </p>
           )}
         </div>
@@ -126,27 +131,30 @@ export function VoicePanel({
               : 'alert'
           }
         >
-          {phase === 'listening' && <p>正在听…（原型中由下方巫师输入填入识别结果）</p>}
+          {phase === 'listening' && <p>{copy.listeningWizard}</p>}
 
           {phase === 'matched' && matched && (
             <>
               <p className="voice-match">
-                匹配到组合：<strong>「{matched.name}」</strong>
+                {copy.matchedCombo}<strong>{copy.quotedName(matched.name)}</strong>
               </p>
               {dirty && (
-                <p className="warn-inline">当前有未保存的改动，确认时会先询问如何处理。</p>
+                <p className="warn-inline">{copy.unsavedWillAsk}</p>
               )}
-              <DiffView diff={computeDiff(currentConfig, matched.config, mods)} />
+              <DiffView
+                diff={computeDiff(currentConfig, matched.config, mods)}
+                imageMode={imageMode}
+              />
               <div className="modal-actions">
                 <button
                   type="button"
                   className="btn btn-primary"
                   onClick={() => onConfirm(matched)}
                 >
-                  确认切换
+                  {copy.confirmSwitch}
                 </button>
                 <button type="button" className="btn" onClick={startListening}>
-                  取消，重新说
+                  {copy.cancelAndRetry}
                 </button>
               </div>
             </>
@@ -155,7 +163,7 @@ export function VoicePanel({
           {phase === 'ambiguous' && (
             <>
               <p>
-                匹配到多个组合（{candidates.length} 个），没有执行切换。请说清楚一点，或直接点选：
+                {copy.multipleMatches(candidates.length)}
               </p>
               <ul className="diff-list">
                 {candidates.map((c) => (
@@ -175,10 +183,10 @@ export function VoicePanel({
               </ul>
               <div className="modal-actions">
                 <button type="button" className="btn" onClick={startListening}>
-                  重新说
+                  {copy.retrySpeak}
                 </button>
                 <button type="button" className="btn" onClick={onUseGui}>
-                  改用界面选择
+                  {copy.useGui}
                 </button>
               </div>
             </>
@@ -186,24 +194,24 @@ export function VoicePanel({
 
           {(phase === 'unclear' || phase === 'no-match' || phase === 'out-of-scope') && (
             <>
-              {phase === 'unclear' && <p>没有听清，请再说一次。</p>}
+              {phase === 'unclear' && <p>{copy.unclear}</p>}
               {phase === 'no-match' && (
                 <p>
-                  没有找到叫「{target || lastHeard}」的组合。已保存的组合有：
-                  {combos.map((c) => c.name).join('、')}。
+                  {copy.comboNotFound(target || lastHeard)}
+                  {combos.map((c) => c.name).join(copy.filesJoiner)}。
                 </p>
               )}
               {phase === 'out-of-scope' && (
                 <p>
-                  语音只用来切换已保存的组合。修改排序/设置、删除组合、发布或上传请用界面操作，本次没有执行任何改动。
+                  {copy.voiceOutOfScope}
                 </p>
               )}
               <div className="modal-actions">
                 <button type="button" className="btn btn-primary" onClick={startListening}>
-                  重新说
+                  {copy.retrySpeak}
                 </button>
                 <button type="button" className="btn" onClick={onUseGui}>
-                  改用界面选择
+                  {copy.useGui}
                 </button>
               </div>
             </>
@@ -211,32 +219,32 @@ export function VoicePanel({
 
           {phase === 'mic-denied' && (
             <>
-              <p>无法使用麦克风：权限被拒绝，或麦克风正被占用。</p>
-              <p className="muted">可以重试麦克风，或直接用界面切换，当前配置没有改变。</p>
+              <p>{copy.micDenied}</p>
+              <p className="muted">{copy.micDeniedHint}</p>
               <div className="modal-actions">
                 <button type="button" className="btn btn-primary" onClick={startListening}>
-                  重试麦克风
+                  {copy.retryMic}
                 </button>
                 <button type="button" className="btn" onClick={onUseGui}>
-                  改用界面选择
+                  {copy.useGui}
                 </button>
               </div>
             </>
           )}
 
           {phase === 'idle' && (
-            <p className="muted">尚未开始听。点击上方麦克风按钮，或由巫师在下方填入识别结果。</p>
+            <p className="muted">{copy.notListeningYet}</p>
           )}
         </PresenceSwitch>
 
         <div className="wizard-demo">
-          <div className="wizard-title">原型演示：巫师输入（模拟语音识别结果）</div>
+          <div className="wizard-title">{copy.wizardTitle}</div>
           <p className="muted small">
-            真实测试时，操作员在幕后判断参与者说了什么并填入这里；原型不调用真实语音识别，也不代表识别率。
+            {copy.wizardHint}
           </p>
           <div className="wizard-row">
             <input
-              aria-label="模拟的语音识别文本"
+              aria-label={copy.simulatedSpeech}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -245,7 +253,7 @@ export function VoicePanel({
                   setInput('')
                 }
               }}
-              placeholder="例如：切到测试-B"
+              placeholder={copy.speechPlaceholder}
             />
             <button
               type="button"
@@ -255,7 +263,7 @@ export function VoicePanel({
                 setInput('')
               }}
             >
-              提交识别结果
+              {copy.submitHeard}
             </button>
           </div>
           <div className="chip-row">
@@ -270,14 +278,14 @@ export function VoicePanel({
               </button>
             ))}
             <button type="button" className="chip" onClick={() => handleTranscript('')}>
-              模拟：没听清
+              {copy.simulateUnclear}
             </button>
             <button
               type="button"
               className="chip chip-danger"
               onClick={() => setPhase('mic-denied')}
             >
-              模拟：麦克风被拒
+              {copy.simulateMicDenied}
             </button>
           </div>
         </div>
@@ -285,7 +293,7 @@ export function VoicePanel({
 
       <div className="voice-footer">
         <button type="button" className="link-btn" onClick={onUseGui}>
-          不用语音，改用界面选择组合
+          {copy.skipVoice}
         </button>
       </div>
     </div>

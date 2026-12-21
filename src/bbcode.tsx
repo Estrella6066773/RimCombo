@@ -1,5 +1,6 @@
 // oxlint-disable react/only-export-components
 import { Fragment, useState, type ReactNode } from 'react'
+import { uiCopy } from './uiCopy'
 
 /**
  * Steam 创意工坊简介使用的 BBCode 解析与预览渲染。
@@ -222,12 +223,13 @@ function renderText(text: string, keyPrefix: string): ReactNode[] {
   return out
 }
 
-function BbImage({ src }: { src: string }) {
+function BbImage({ src, language }: { src: string; language: string }) {
+  const copy = uiCopy(language)
   const [failed, setFailed] = useState(false)
   if (failed) {
     return (
       <span className="bb-img-error" role="note">
-        [img] 图片无法载入：{src}（Steam 只接受可公开访问的图片地址）
+        [img] {copy.bbcodeImageFailed(src)}
       </span>
     )
   }
@@ -235,19 +237,19 @@ function BbImage({ src }: { src: string }) {
     <img
       className="bb-img"
       src={src}
-      alt="简介中的图片"
+      alt={copy.descriptionImageAlt}
       loading="lazy"
       onError={() => setFailed(true)}
     />
   )
 }
 
-function renderNode(node: BbNode, key: string): ReactNode {
+function renderNode(node: BbNode, key: string, language: string): ReactNode {
   if (node.type === 'text') {
     return <Fragment key={key}>{renderText(node.text, key)}</Fragment>
   }
   if (node.type === 'hr') return <hr key={key} className="bb-hr" />
-  if (node.type === 'img') return <BbImage key={key} src={node.src} />
+  if (node.type === 'img') return <BbImage key={key} src={node.src} language={language} />
   if (node.type === 'raw') {
     if (node.tag === 'code') {
       return (
@@ -261,11 +263,11 @@ function renderNode(node: BbNode, key: string): ReactNode {
   if (node.type === 'li') {
     return (
       <li key={key}>
-        {node.children.map((child, i) => renderNode(child, `${key}-${i}`))}
+        {node.children.map((child, i) => renderNode(child, `${key}-${i}`, language))}
       </li>
     )
   }
-  const children = node.children.map((child, i) => renderNode(child, `${key}-${i}`))
+  const children = node.children.map((child, i) => renderNode(child, `${key}-${i}`, language))
   switch (node.tag) {
     case 'b':
       return <strong key={key}>{children}</strong>
@@ -322,8 +324,8 @@ function renderNode(node: BbNode, key: string): ReactNode {
 }
 
 /** 把 Steam BBCode 简介渲染成 React 节点，供创意工坊页面预览使用。 */
-export function renderBBCode(source: string): ReactNode {
+export function renderBBCode(source: string, language = '简体中文'): ReactNode {
   if (!source.trim()) return null
   const nodes = parseBBCode(source)
-  return nodes.map((node, i) => renderNode(node, `bb-${i}`))
+  return nodes.map((node, i) => renderNode(node, `bb-${i}`, language))
 }

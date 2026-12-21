@@ -3,6 +3,7 @@
 // 环世界没有统一的「设置项 schema」：设置窗口由每个 mod 的 C# 代码绘制，文案在 Keyed XML。
 // 这里按常见写法做静态解析：
 // - About/About.xml：名称、作者、packageId、版本、简介、loadAfter / modDependencies
+// - Languages/*/About.xml：若模组自带当前界面语言的名称与简介，覆盖 About.xml 对应字段
 // - Languages/*/Keyed/*.xml：标题、提示与 XML 注释
 // - Source/**/*.cs：
 //   · ModSettings 字段与 Scribe_Values.Look（设置键与默认值）
@@ -14,6 +15,7 @@
 // Keyed XML 时，会按 About.xml 的 loadAfter / modDependencies、packageId/名称相似度、
 // Keyed 键重合度匹配翻译模组，并让译文覆盖原模组的设置文案，同时记录每一个标题/说明的译文来源。
 
+import { uiCopy } from './uiCopy'
 import type {
   ModInfo,
   SettingDef,
@@ -262,34 +264,56 @@ function childPackageList(parent: Element, tag: string): string[] {
     .filter(Boolean)
 }
 
-function parseAboutInfo(files: ModFile[], folderName: string): AboutInfo {
+/** 模组若在 Languages 下提供当前界面语言的 About.xml，取出其中的名称与简介。 */
+function localizedAboutFromFiles(
+  files: ModFile[],
+  uiLanguage?: string,
+): { name: string; description: string } | null {
+  const kind = uiLanguageKind(uiLanguage)
+  for (const file of files) {
+    const match = /(^|\/)Languages\/([^/]+)\/About\.xml$/i.exec(file.path)
+    if (!match) continue
+    if (languageKindOf(match[2]) !== kind) continue
+    const doc = parseXml(file.text)
+    const root = doc?.documentElement
+    if (!root) continue
+    const name = firstChildText(root, 'name')
+    const description = normalizeDescription(
+      descriptionTextFromXml(directChildElements(root, 'description')[0]),
+    )
+    if (name || description) return { name, description }
+  }
+  return null
+}
+
+function parseAboutInfo(files: ModFile[], folderName: string, language = '简体中文'): AboutInfo {
+  const copy = uiCopy(language)
   const aboutFile = files.find((f) => /(^|\/)About\/About\.xml$/i.test(f.path))
   const fallback = (description: string): AboutInfo => ({
     found: false,
     name: folderName,
-    author: '未知作者',
+    author: copy.unknownAuthor,
     packageId: '',
-    version: '未标注版本',
+    version: copy.unlabeledVersion,
     description,
     loadAfter: [],
     modDependencies: [],
     loadBefore: [],
   })
-  if (!aboutFile) return fallback('未找到 About/About.xml，按文件夹名显示。')
+  if (!aboutFile) return fallback(copy.aboutMissingFolderName)
   const doc = parseXml(aboutFile.text)
-  if (!doc?.documentElement) return fallback('About/About.xml 解析失败。')
+  if (!doc?.documentElement) return fallback(copy.aboutParseFailed)
 
   const root = doc.documentElement
-  const version = firstChildText(root, 'modVersion') || firstChildText(root, 'version') || '未标注版本'
+  const version = firstChildText(root, 'modVersion') || firstChildText(root, 'version') || copy.unlabeledVersion
   const descriptionEl = directChildElements(root, 'description')[0]
   return {
     found: true,
     name: firstChildText(root, 'name') || folderName,
-    author: firstChildText(root, 'author') || '未知作者',
+    author: firstChildText(root, 'author') || copy.unknownAuthor,
     packageId: firstChildText(root, 'packageId'),
     version,
-    description:
-      normalizeDescription(descriptionTextFromXml(descriptionEl)) || '（About.xml 未填写简介）',
+    description: normalizeDescription(descriptionTextFromXml(descriptionEl)),
     loadAfter: childListText(root, 'loadAfter'),
     modDependencies: childPackageList(root, 'modDependencies'),
     loadBefore: childListText(root, 'loadBefore'),
@@ -1042,14 +1066,14 @@ function makeSettingTranslation(setting: SettingDef): SettingTranslationSource |
 
 // ---------- 模组解析 ----------
 
-function prepareFolder(input: ModFolderInput): PreparedFolder {
+function prepareFolder(input: ModFolderInput, language = '简体中文'): PreparedFolder {
   const files = input.files
     .map((f) => ({ ...f, path: normalizePath(f.path) }))
     .filter((f) => f.path.length > 0)
   return {
     folderName: input.folderName,
     files,
-    about: parseAboutInfo(files, input.folderName),
+    about: parseAboutInfo(files, input.folderName, language),
     keyedAll: parseKeyedLanguages(files),
   }
 }
@@ -1064,12 +1088,14 @@ function buildModFromPrepared(
   } = {},
 ): BuiltResult {
   const isTranslationMod = options.isTranslationMod === true
+  const copy = uiCopy(options.uiLanguage ?? '简体中文')
   const files = prep.files
   const about = prep.about
+  const localizedAbout = localizedAboutFromFiles(files, options.uiLanguage)
   const keyed = mergeTranslations(pickBaseKeyed(prep.keyedAll, options.uiLanguage), translationPacks)
   const readFiles = files.map((f) => f.path)
   const warnings: string[] = []
-  if (!about.found) warnings.push('未找到 About/About.xml，模组名称按文件夹名显示。')
+  if (!about.found) warnings.push(copy.aboutMissingShowFolder)
 
   const sourceFiles = files.filter(
     (f) =>
@@ -1283,15 +1309,11 @@ function buildModFromPrepared(
 
   if (settings.length === 0 && !isTranslationMod) {
     if (sourceFiles.length === 0) {
-      warnings.push(
-        '该模组没有可读的 Source/*.cs 代码（可能只发布了 DLL，或源码不在模组目录里），无法自动提取设置项。',
-      )
+      warnings.push(copy.noReadableSource)
     } else if (hasSettingsClass) {
-      warnings.push(
-        '找到了 ModSettings 设置类，但没有匹配到标准控件（CheckboxLabeled / Slider / GetHandle）；可能是完全自定义绘制的设置窗口。',
-      )
+      warnings.push(copy.customSettingsWindow)
     } else {
-      warnings.push('没有找到 ModSettings / ModBase 设置代码；该模组可能没有模组内设置。')
+      warnings.push(copy.noSettingsCode)
     }
   }
 
@@ -1303,18 +1325,19 @@ function buildModFromPrepared(
 
   const mod: ModInfo = {
     id: sanitizedId || 'local-mod',
-    name: about.name,
+    name: localizedAbout?.name || about.name,
     author: about.author,
     version: about.version,
-    description: about.description,
+    description: localizedAbout?.description || about.description,
     settings,
     settingsNote:
       settings.length === 0
         ? isTranslationMod
-          ? '翻译模组：为其他模组提供设置项译文，本身没有可调整的设置项。'
-          : '未能从此模组的源码中自动提取到设置项。'
+          ? copy.translationModNoSettings
+          : copy.couldNotExtractSettings
         : undefined,
     settingsSource: isTranslationMod ? undefined : sourceLabel || undefined,
+    source: /^\d+$/.test(prep.folderName) ? 'workshop' : 'local',
     importedFrom: prep.folderName,
     translations: translationSources.length > 0 ? translationSources : undefined,
     isTranslation: isTranslationMod || undefined,
@@ -1359,7 +1382,7 @@ export function parseModFolders(
   options: ParseModOptions = {},
 ): ParsedModFolder[] {
   const uiLanguage = options.language
-  const preps = folders.map(prepareFolder)
+  const preps = folders.map((folder) => prepareFolder(folder, uiLanguage ?? '简体中文'))
   const baseBuilt = preps.map((prep) =>
     buildModFromPrepared(prep, [], { uiLanguage }),
   )
@@ -1531,9 +1554,7 @@ export function parseModFolders(
         uiLanguage,
       })
       if (targets.length === 0) {
-        built.result.warnings.push(
-          '未在本次读取的模组中匹配到目标原模组；请一起选择原模组与翻译模组（或选择包含它们的 Mods 文件夹）。',
-        )
+        built.result.warnings.push(uiCopy(uiLanguage ?? '简体中文').translationTargetMissing)
       }
       entries[i] = {
         ...built.result,
@@ -1548,7 +1569,7 @@ export function parseModFolders(
     const built = buildModFromPrepared(preps[i], packsForBase, { uiLanguage })
     if (assignedPack && (!built.result.mod.translations || built.result.mod.translations.length === 0)) {
       built.result.warnings.push(
-        `已匹配翻译模组「${assignedPack.modName}」，但未命中设置项文案键（可能该模组没有可翻译的设置项，或译文键与代码不一致）。`,
+        uiCopy(uiLanguage ?? '简体中文').translationKeysMissed(assignedPack.modName),
       )
     }
     entries[i] = {

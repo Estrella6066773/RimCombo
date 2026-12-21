@@ -41,6 +41,8 @@ export interface SettingDef {
   disabledHint?: string
   /** 该项设置的标题或说明来自哪个翻译模组（若有）。 */
   translation?: SettingTranslationSource
+  /** 本机列表类设置只展示，不写回磁盘。 */
+  readOnly?: boolean
 }
 
 /** 翻译模组所服务的目标模组。 */
@@ -49,6 +51,18 @@ export interface TranslationTarget {
   modName: string
   matchedKeys?: number
   translatedSettings?: number
+}
+
+/** 模组来自官方 Data、游戏 Mods 目录，还是 Steam 创意工坊。 */
+export type ModSource = 'official' | 'local' | 'workshop' | 'unknown'
+
+/** 卡片名称旁显示的来源标识。没有来源时返回空字符串，界面不画标记。 */
+export function modSourceLabel(source: ModSource | undefined, language = '简体中文'): string {
+  if (source === 'official') return language === 'English' ? 'Official content' : '官方内容'
+  if (source === 'local') return language === 'English' ? 'Local mod' : '本地模组'
+  if (source === 'workshop') return language === 'English' ? 'Steam Workshop' : 'Steam 创意工坊'
+  if (source === 'unknown') return language === 'English' ? 'Unknown source' : '未识别来源'
+  return ''
 }
 
 export interface ModInfo {
@@ -62,8 +76,14 @@ export interface ModInfo {
   settingsNote?: string
   /** 设置项标题、说明与注释读取自模组目录中的哪些文件（相对模组根目录）。 */
   settingsSource?: string
+  /** 模组安装来源。卡片名称旁用来源标识显示，不写进简介。 */
+  source?: ModSource
   /** 是否由「读取本地模组」从用户选择的文件夹解析而来。 */
   importedFrom?: string
+  /** 开发服务提供的本机模组图标地址；没有可用图片时为空。 */
+  iconUrl?: string
+  /** 开发服务提供的 About/Preview 封面地址；没有预览图时为空。 */
+  previewUrl?: string
   /** 本模组设置项采用的译文来源（可能与多个翻译模组匹配）。 */
   translations?: TranslationSource[]
   /** 该本地模组本身是翻译模组（为其他模组提供译文）。 */

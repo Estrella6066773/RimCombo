@@ -1,9 +1,25 @@
-// 平台与模组图标：全部为内联 SVG，不依赖外部图片或字体。
+// 平台与模组图标：演示数据使用内联 SVG；本机接入后优先显示 About 目录里的图片。
 // Steam / GOG 轮廓取自 Simple Icons（图标文件 CC0 1.0）；品牌商标归各自权利人，
-// 这里只用于标识安装来源与平台。其余模组图标为本项目自绘。
+// 这里只用于标识安装来源与平台。其余演示模组图标为本项目自绘。
+//
+// 维护说明 · 联动
+//   App 在接入本机配置后调用 liveModIcons.ts 的 setLiveModIconUrls，把当前应显示的图片地址写入对照表。
+//   ModIcon 优先显示调用方传入的 src，其次查找对照表；没有图标时留出空白占位。
+//   组合卡片用 liveModIcons.ts 的 hasVisibleModImage 过滤，只画出有图的模组。
+//
+// 维护说明 · 易错
+//   断开本机目录时必须清空对照表，否则演示页会继续请求本机图标地址。
+//   图片加载失败或模组没有可显示图片时留白，不要显示首字母色块。
+//   默认只显示 ModIcon。设置选「预览图填补无图标」或「仅预览图」时，调用方才会传入 previewUrl。
+//   aspect 为 preview 时按 16:9 排，对应标准 Preview.png；默认正方形对应标准 ModIcon.png。
 
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { PLATFORM_LABEL } from './data'
+import {
+  liveModIconUrl,
+  MOD_PREVIEW_STANDARD_HEIGHT,
+  MOD_PREVIEW_STANDARD_WIDTH,
+} from './liveModIcons'
 import type { Platform } from './types'
 
 const PLATFORM_PATHS: Record<Exclude<Platform, 'manual'>, string> = {
@@ -200,41 +216,59 @@ const MOD_ICONS: Record<string, ModIconDef> = {
   },
 }
 
-/** 模组图标；未知模组退化为首字母色块。 */
+/**
+ * 模组图标。有 ModIcon 或演示 SVG 时显示对应图案；没有图标时留出空白占位。
+ *
+ * 维护说明 · 联动
+ *   启动页、组合卡片、Mod 页、差异预览和导入对话框都通过本组件显示图标。
+ *   本机图片地址来自 ModInfo.iconUrl，或来自 liveModIcons.ts 对照表。
+ *   调用方传入 aspect="preview" 时，宽高按标准封面 640×360 计算。
+ *
+ * 维护说明 · 易错
+ *   空白占位仍占用原来的宽高，避免名称左右错位。
+ *   演示 SVG 始终按正方形绘制，不要把演示图拉成 16:9。
+ */
 export function ModIcon({
   modId,
-  name,
   size = 36,
   src,
+  aspect = 'square',
 }: {
   modId: string
   name?: string
   size?: number
-  /** 工作区设置了自定义图标（About/ModIcon.png 或内存预览）时显示图片。 */
+  /** 工作区自定义图标，或本机模组图标地址。官方核心与扩展包走游戏内 ExpansionDef 贴图。 */
   src?: string
+  /** square 对应标准 ModIcon；preview 对应标准 Preview 的 16:9。 */
+  aspect?: 'square' | 'preview'
 }) {
-  if (src) {
+  const resolvedSrc = src || liveModIconUrl(modId)
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const previewBox = aspect === 'preview'
+  const width = previewBox
+    ? Math.round((size * MOD_PREVIEW_STANDARD_WIDTH) / MOD_PREVIEW_STANDARD_HEIGHT)
+    : size
+  const height = size
+  const boxStyle = { width, height }
+  if (resolvedSrc && failedSrc !== resolvedSrc) {
     return (
       <span
-        className="mod-icon mod-icon-custom"
-        style={{ width: size, height: size }}
+        className={`mod-icon mod-icon-custom${previewBox ? ' mod-icon-preview' : ''}`}
+        style={boxStyle}
         aria-hidden="true"
       >
-        <img src={src} alt="" />
+        <img src={resolvedSrc} alt="" onError={() => setFailedSrc(resolvedSrc)} />
       </span>
     )
   }
   const icon = MOD_ICONS[modId]
   if (!icon) {
-    const label = (name ?? modId).trim().slice(0, 1).toUpperCase() || '?'
     return (
       <span
-        className="mod-icon mod-icon-fallback"
-        style={{ width: size, height: size, fontSize: Math.max(11, Math.round(size * 0.42)) }}
+        className={`mod-icon mod-icon-empty${previewBox ? ' mod-icon-preview' : ''}`}
+        style={boxStyle}
         aria-hidden="true"
-      >
-        {label}
-      </span>
+      />
     )
   }
   return (

@@ -24,7 +24,25 @@ import {
 import { DeveloperWorkspace, type DevModuleKey } from './DeveloperPages'
 import { DirtyPromptDialog, SaveComboDialog, SwitchPreviewDialog } from './Dialogs'
 import { ModIcon, PlatformBadge, PlatformIcon } from './icons'
+import {
+  displayModImageIsPreview,
+  displayModImageUrl,
+  hasVisibleModImage,
+  MOD_ICON_COMBO_SIZE,
+  MOD_ICON_STANDARD_SIZE,
+  parseModImageMode,
+  setLiveModIconUrls,
+  type ModImageMode,
+} from './liveModIcons'
 import { ModImportDialog, type ImportedModEntry } from './ModImportDialog'
+import { savedRecordsToUiCombos, uiCombosToSavedRecords } from './comboAdapter'
+import { loadSavedComboRecords, saveSavedComboRecords } from './comboPersist'
+import {
+  loadProgramDataBundle,
+  saveProgramSettings,
+  saveWorkshopDrafts,
+  type ProgramDataBundle,
+} from './programData'
 import {
   canUseLocalGame,
   makePlaceholderMod,
@@ -33,8 +51,16 @@ import {
   packageIdsForEnabled,
   pickLocalRimWorldGame,
   writeModsConfigXml,
+  type LocalGameLoadResult,
   type LocalGameSession,
 } from './localGame'
+import {
+  launchGameViaDevServer,
+  listInstallsViaDevServer,
+  loadLocalGameFromDevServer,
+  writeActiveModsViaDevServer,
+  writeModSettingsViaDevServer,
+} from './localGameApi'
 import type { RawModFolder } from './localModImport'
 import {
   applyLocalWrite,
@@ -47,6 +73,16 @@ import {
   type LocalWorkspace,
 } from './localWorkspace'
 import { parseModFolders } from './modReader'
+import {
+  documentTitle,
+  imageModeFromLabel,
+  imageModeLabel,
+  productMark,
+  productName,
+  productSubtitle,
+  uiCopy,
+} from './uiCopy'
+import { UiLanguageProvider, useUiCopy, useUiLanguage } from './uiLanguage'
 import {
   appendModToLayout,
   collectGroupNames,
@@ -73,17 +109,18 @@ import {
   type DetailsPhase,
 } from './motion.tsx'
 import { VoicePanel } from './VoicePanel'
-import type {
-  Combo,
-  ConfigState,
-  DevMod,
-  DevPackage,
-  Install,
-  ModInfo,
-  ModLayoutNode,
-  SettingDef,
-  WorkshopDraft,
-  WorkshopMedia,
+import {
+  modSourceLabel,
+  type Combo,
+  type ConfigState,
+  type DevMod,
+  type DevPackage,
+  type Install,
+  type ModInfo,
+  type ModLayoutNode,
+  type SettingDef,
+  type WorkshopDraft,
+  type WorkshopMedia,
 } from './types'
 
 type Page = 'launch' | 'combos' | 'mods' | 'settings' | 'dev'
@@ -108,17 +145,32 @@ interface Feedback {
   canUndo: boolean
 }
 
-const PAGE_TITLES: Record<Page, string> = {
-  launch: '启动',
-  combos: '组合',
-  mods: 'Mod',
-  settings: '设置',
-  dev: '模组管理',
+const WORKSHOP_DRAFTS_STORAGE_KEY = 'rimcombo.workshopDrafts.v1'
+const DEVELOPER_MODE_STORAGE_KEY = 'rimcombo.developerMode.v1'
+const MOD_IMAGE_MODE_STORAGE_KEY = 'rimcombo.modImageMode.v1'
+const UI_LANGUAGE_STORAGE_KEY = 'rimcombo.uiLanguage.v1'
+const LEGACY_STORAGE_PREFIXES = ['rimgroup.', 'rimdeck.']
+
+/** 读取新存储键；没有新键时回退到 rimgroup / rimdeck 旧键，避免丢掉已保存的设置和组合。 */
+function readStoredValue(key: string): string | null {
+  const current = window.localStorage.getItem(key)
+  if (current !== null) return current
+  if (!key.startsWith('rimcombo.')) return null
+  const suffix = key.slice('rimcombo.'.length)
+  for (const prefix of LEGACY_STORAGE_PREFIXES) {
+    const legacy = window.localStorage.getItem(`${prefix}${suffix}`)
+    if (legacy !== null) return legacy
+  }
+  return null
 }
 
-const WORKSHOP_DRAFTS_STORAGE_KEY = 'rimdeck.workshopDrafts.v1'
-const DEVELOPER_MODE_STORAGE_KEY = 'rimdeck.developerMode.v1'
-const LOCAL_COMBOS_STORAGE_PREFIX = 'rimdeck.localCombos.v1:'
+function readStoredLanguage(): string {
+  const saved = readStoredValue(UI_LANGUAGE_STORAGE_KEY)
+  return saved === 'English' ? 'English' : '简体中文'
+}
+const COMBO_ICON_LIMIT = 36
+const ENABLED_CHIP_LIMIT = 12
+const MOD_NAME_PREVIEW_LIMIT = 8
 
 /** 合并两次读取到的本地模组原始文件：同名文件夹以新读取的为准。 */
 function mergeRawFolders(existing: RawModFolder[], incoming: RawModFolder[]): RawModFolder[] {
@@ -145,8 +197,17 @@ function nowLabel(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-function comboModNames(combo: Combo, byId: Record<string, ModInfo>): string {
-  return combo.config.enabled.map((id) => byId[id]?.name ?? id).join('、')
+/** 组合卡片与当前配置芯片只展示前几项名称，其余收成「等 N 个模组」，避免长名单撑破布局。 */
+function summarizeEnabledNames(
+  ids: string[],
+  byId: Record<string, ModInfo>,
+  language: string,
+): string {
+  const copy = uiCopy(language)
+  if (ids.length === 0) return ''
+  const names = ids.map((id) => byId[id]?.name ?? id)
+  if (names.length <= MOD_NAME_PREVIEW_LIMIT) return names.join(copy.listJoiner)
+  return copy.moreMods(names.slice(0, MOD_NAME_PREVIEW_LIMIT).join(copy.listJoiner), names.length)
 }
 
 /**
@@ -173,15 +234,103 @@ function normalizeDisabledLayout(
 }
 
 /** 生成不重复的默认分组名：组 1、组 2……（两列的组名一起避让）。 */
-function nextGroupName(...layouts: ModLayoutNode[][]): string {
+function nextGroupName(language: string, ...layouts: ModLayoutNode[][]): string {
+  const copy = uiCopy(language)
   const names = new Set<string>()
   for (const layout of layouts) collectGroupNames(layout, names)
   let n = 1
-  while (names.has(`组 ${n}`)) n++
-  return `组 ${n}`
+  while (names.has(copy.defaultGroupName(n)) || names.has(`组 ${n}`) || names.has(`Group ${n}`)) n++
+  return copy.defaultGroupName(n)
 }
 
+/** 根组件保存界面语言，并把它交给整棵页面树。中文品牌名是环组，英文品牌名是 RimCombo。 */
 export default function App() {
+  const [uiLanguage, setUiLanguage] = useState(readStoredLanguage)
+  const [programBundle, setProgramBundle] = useState<ProgramDataBundle | null>(null)
+  const [programDataReady, setProgramDataReady] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    void loadProgramDataBundle()
+      .then((bundle) => {
+        if (cancelled) return
+        setProgramBundle(bundle)
+        if (bundle?.settings?.uiLanguage) setUiLanguage(bundle.settings.uiLanguage)
+        setProgramDataReady(true)
+      })
+      .catch(() => {
+        if (!cancelled) setProgramDataReady(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  useEffect(() => {
+    document.documentElement.lang = uiLanguage === 'English' ? 'en' : 'zh-CN'
+    document.title = documentTitle(uiLanguage)
+    if (!programDataReady || programBundle) return
+    window.localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, uiLanguage)
+  }, [uiLanguage, programDataReady, programBundle])
+  const initialDeveloperMode = programBundle?.settings
+    ? programBundle.settings.developerMode
+    : (() => {
+        try {
+          return readStoredValue(DEVELOPER_MODE_STORAGE_KEY) === '1'
+        } catch {
+          return false
+        }
+      })()
+  const initialImageMode = programBundle?.settings
+    ? programBundle.settings.modImageMode
+    : (() => {
+        try {
+          return parseModImageMode(readStoredValue(MOD_IMAGE_MODE_STORAGE_KEY))
+        } catch {
+          return 'icon' as const
+        }
+      })()
+  const initialWorkshopDrafts = programBundle?.workshopDrafts
+    ? programBundle.workshopDrafts
+    : (() => {
+        try {
+          const raw = readStoredValue(WORKSHOP_DRAFTS_STORAGE_KEY)
+          if (!raw) return {}
+          const parsed = JSON.parse(raw) as Record<string, WorkshopDraft>
+          return parsed && typeof parsed === 'object' ? parsed : {}
+        } catch {
+          return {}
+        }
+      })()
+  return (
+    <UiLanguageProvider language={uiLanguage}>
+      {programDataReady ? (
+        <AppShell
+          uiLanguage={uiLanguage}
+          onUiLanguageChange={setUiLanguage}
+          programBundle={programBundle}
+          initialDeveloperMode={initialDeveloperMode}
+          initialImageMode={initialImageMode}
+          initialWorkshopDrafts={initialWorkshopDrafts}
+        />
+      ) : null}
+    </UiLanguageProvider>
+  )
+}
+
+function AppShell({
+  uiLanguage,
+  onUiLanguageChange,
+  programBundle,
+  initialDeveloperMode,
+  initialImageMode,
+  initialWorkshopDrafts,
+}: {
+  uiLanguage: string
+  onUiLanguageChange: (language: string) => void
+  programBundle: ProgramDataBundle | null
+  initialDeveloperMode: boolean
+  initialImageMode: ModImageMode
+  initialWorkshopDrafts: Record<string, WorkshopDraft>
+}) {
   const [page, setPage] = useState<Page>('launch')
   const [installs, setInstalls] = useState<Install[]>(INITIAL_INSTALLS)
   const [currentInstallId, setCurrentInstallId] = useState('install-steam')
@@ -195,6 +344,8 @@ export default function App() {
   /** 已连接的本机 RimWorld 目录（ModsConfig.xml 会话）；为 null 时为演示模式。 */
   const [localGame, setLocalGame] = useState<LocalGameSession | null>(null)
   const [localGameBusy, setLocalGameBusy] = useState(false)
+  /** 本机组合库已经读入页面后才允许写回，避免接入过程中把空列表覆盖到磁盘。 */
+  const [localCombosHydrated, setLocalCombosHydrated] = useState(false)
   /** 「未启用」列的分组布局（仅用于界面组织，不写入组合配置）。 */
   const [disabledLayout, setDisabledLayout] = useState<ModLayoutNode[]>(() =>
     layoutFromEnabled(MODS.map((m) => m.id)),
@@ -212,21 +363,16 @@ export default function App() {
   const [quickMenuOpen, setQuickMenuOpen] = useState(false)
   /** 保留已读取的本地模组原始文件，用于之后单独导入翻译模组时重新匹配译文。 */
   const [rawLocalFolders, setRawLocalFolders] = useState<RawModFolder[]>([])
-  /** 启动器界面语言：本地模组存在多个语言 Keyed/译文时，按它挑选。 */
-  const [uiLanguage, setUiLanguage] = useState('简体中文')
+  const copy = uiCopy(uiLanguage)
   /** 开发者模式：在设置中启用后才显示开发者分组与「模组管理」页面。 */
-  const [developerMode, setDeveloperMode] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(DEVELOPER_MODE_STORAGE_KEY) === '1'
-    } catch {
-      return false
-    }
-  })
+  const [developerMode, setDeveloperMode] = useState<boolean>(initialDeveloperMode)
+  /** 模组图片显示方式：仅图标、预览图填补无图标、仅预览图。 */
+  const [imageMode, setImageMode] = useState<ModImageMode>(initialImageMode)
   /**
    * 开发者分组：按模组管理工作台。
    * - savedPackages / packageDrafts：模组包内置资料（About.xml 标题与简介、ModIcon、Preview），与创意工坊草稿分开。
    * - localWorkspace：用户选择的本地工作区（真实读写 About/），为 null 时使用演示模组。
-   * - workshopDrafts：创意工坊多语言标题与简介草稿，按模组保存在本浏览器，不写入模组包。
+   * - workshopDrafts：创意工坊多语言标题与简介草稿，按模组保存在程序目录，不写入模组包。
    * - workshopMedia：创意工坊主预览图与额外预览图（仅当前页面内存，不上传）。
    */
   const [savedPackages, setSavedPackages] = useState<Record<string, DevPackage>>(() =>
@@ -236,48 +382,67 @@ export default function App() {
     initialDemoPackages(),
   )
   const [localWorkspace, setLocalWorkspace] = useState<LocalWorkspace | null>(null)
-  const [workshopDrafts, setWorkshopDrafts] = useState<Record<string, WorkshopDraft>>(() => {
-    try {
-      const raw = window.localStorage.getItem(WORKSHOP_DRAFTS_STORAGE_KEY)
-      if (!raw) return {}
-      const parsed = JSON.parse(raw) as Record<string, WorkshopDraft>
-      return parsed && typeof parsed === 'object' ? parsed : {}
-    } catch {
-      return {}
-    }
-  })
+  const [workshopDrafts, setWorkshopDrafts] = useState<Record<string, WorkshopDraft>>(initialWorkshopDrafts)
   const [workshopMedia, setWorkshopMedia] = useState<Record<string, WorkshopMedia>>({})
   const [devModId, setDevModId] = useState('demo:betterloading')
   const [devModule, setDevModule] = useState<DevModuleKey>('package')
 
   useEffect(() => {
+    if (programBundle) {
+      void saveProgramSettings({
+        uiLanguage: uiLanguage === 'English' ? 'English' : '简体中文',
+        developerMode,
+        modImageMode: imageMode,
+      }).catch(() => {
+        // 写入失败时设置仍保留在当前页面。
+      })
+      return
+    }
+    try {
+      window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, developerMode ? '1' : '0')
+      window.localStorage.setItem(MOD_IMAGE_MODE_STORAGE_KEY, imageMode)
+    } catch {
+      // 无法写入时退化为仅当前页面有效。
+    }
+  }, [programBundle, uiLanguage, developerMode, imageMode])
+
+  useEffect(() => {
+    if (programBundle) {
+      void saveWorkshopDrafts(workshopDrafts).catch(() => {
+        // 写入失败时草稿仍保留在当前页面。
+      })
+      return
+    }
     try {
       window.localStorage.setItem(WORKSHOP_DRAFTS_STORAGE_KEY, JSON.stringify(workshopDrafts))
     } catch {
       // 忽略存储配额或隐私模式导致的失败：草稿仍保留在当前页面内存中。
     }
-  }, [workshopDrafts])
+  }, [programBundle, workshopDrafts])
 
+  /**
+   * 本机接入后按当前显示设置刷新图片对照表。
+   * 离开本机目录时清空，避免演示页继续请求本机图片。
+   */
   useEffect(() => {
-    try {
-      window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, developerMode ? '1' : '0')
-    } catch {
-      // 无法写入时退化为仅当前页面有效。
+    if (!localGame) {
+      setLiveModIconUrls([])
+      return
     }
-  }, [developerMode])
+    setLiveModIconUrls(mods, imageMode)
+  }, [localGame, mods, imageMode])
 
-  /** 本机模式下把组合保存在本浏览器，刷新后重新连接同一目录时仍可使用。 */
+  /** 本机模式下把已保存组合写入组合库；当前游戏配置那一条不入库。 */
   useEffect(() => {
-    if (!localGame) return
-    try {
-      window.localStorage.setItem(
-        `${LOCAL_COMBOS_STORAGE_PREFIX}${localGame.rootName}`,
-        JSON.stringify(combos),
-      )
-    } catch {
-      // 存储不可用时组合仍保留在当前页面内存中。
-    }
-  }, [combos, localGame])
+    if (!localGame || !localCombosHydrated) return
+    const records = uiCombosToSavedRecords(combos, localGame)
+    void saveSavedComboRecords(localGame, records, uiLanguage).catch((err: unknown) => {
+      setFeedback({
+        message: copy.comboStoreSaveFailed((err as Error)?.message ?? copy.unknownError),
+        canUndo: false,
+      })
+    })
+  }, [combos, localGame, localCombosHydrated, uiLanguage, copy])
 
   const install = installs.find((i) => i.id === currentInstallId) ?? installs[0]
   const currentConfig = config
@@ -447,7 +612,7 @@ export default function App() {
           dragId,
           targetId,
           groupId,
-          nextGroupName(layout, disabledLayoutView),
+          nextGroupName(uiLanguage, layout, disabledLayoutView),
         )
         return next === layout ? c : configWithLayout(c, next)
       })
@@ -460,7 +625,7 @@ export default function App() {
       dragId,
       targetId,
       groupId,
-      nextGroupName(layoutOfConfig(config), layout),
+      nextGroupName(uiLanguage, layoutOfConfig(config), layout),
     )
     if (next !== layout) setDisabledLayout(next)
     if (wasEnabled) {
@@ -548,40 +713,90 @@ export default function App() {
     const settingCount = newMods.reduce((n, m) => n + m.settings.length, 0)
     const translatedMods = importedMods.filter((m) => (m.translations?.length ?? 0) > 0)
     const updatedCount = importedMods.length - newMods.length
-    const parts = [`已从本地读取并启用 ${newMods.length} 个新模组，共提取 ${settingCount} 项设置`]
-    if (updatedCount > 0) parts.push(`同步更新 ${updatedCount} 个已读取模组`)
+    const parts = [copy.importedMods(newMods.length, settingCount)]
+    if (updatedCount > 0) parts.push(copy.syncedMods(updatedCount))
     if (translatedMods.length > 0) {
       const sources = [
         ...new Set(translatedMods.flatMap((m) => (m.translations ?? []).map((t) => t.modName))),
       ]
-      parts.push(`${translatedMods.length} 个模组已应用译文（来源：${sources.join('、')}）`)
+      parts.push(copy.appliedTranslations(translatedMods.length, sources.join(copy.filesJoiner)))
     }
     setFeedback({
-      message: parts.join('；'),
+      message: parts.join(copy.feedbackJoin),
       canUndo: false,
     })
   }
 
-  /** 切换界面语言时，本地模组存在多个语言（Keyed / 译文）的话，立即按新界面语言重新挑选。 */
+  /**
+   * 切换界面语言时，按新语言重读官方名称简介，并重新挑选本地模组译文。
+   * 反馈文案必须用新语言的 uiCopy，不能沿用切换前那一次渲染的 copy。
+   */
   function handleUiLanguageChange(lang: string) {
-    setUiLanguage(lang)
-    if (rawLocalFolders.length === 0) {
-      setFeedback({ message: `界面语言已切换为「${lang}」`, canUndo: false })
+    const nextCopy = uiCopy(lang)
+    onUiLanguageChange(lang)
+    setCombos((prev) =>
+      prev.map((combo) =>
+        combo.id === 'local-current'
+          ? {
+              ...combo,
+              name: nextCopy.localCurrentCombo,
+              note: localGame?.version
+                ? nextCopy.gameVersionNote(localGame.version)
+                : nextCopy.readFromCurrentConfig,
+            }
+          : combo,
+      ),
+    )
+    if (rawLocalFolders.length > 0) {
+      const parsed = parseModFolders(rawLocalFolders, { language: lang })
+      const translated = parsed.filter((r) => (r.mod.translations?.length ?? 0) > 0).length
+      setMods((prev) => {
+        const map = new Map(prev.map((m) => [m.id, m]))
+        for (const r of parsed) map.set(r.mod.id, r.mod)
+        return [...map.values()]
+      })
+      if (localGame?.writeMode !== 'dev-server') {
+        setFeedback({
+          message: nextCopy.languageSwitchedLocal(lang, translated),
+          canUndo: false,
+        })
+        return
+      }
+    }
+    if (localGame?.writeMode === 'dev-server') {
+      void loadLocalGameFromDevServer(lang)
+        .then((result) => {
+          if (!result) throw new Error(nextCopy.apiUnavailable)
+          setMods(result.mods)
+          setLiveModIconUrls(result.mods, imageMode)
+          setLocalGame(result.session)
+          setCombos((prev) =>
+            prev.map((combo) =>
+              combo.id === 'local-current'
+                ? {
+                    ...combo,
+                    name: nextCopy.localCurrentCombo,
+                    note: result.session.version
+                      ? nextCopy.gameVersionNote(result.session.version)
+                      : nextCopy.readFromCurrentConfig,
+                  }
+                : combo,
+            ),
+          )
+          setFeedback({
+            message: nextCopy.languageSwitchedLive(lang),
+            canUndo: false,
+          })
+        })
+        .catch((err: unknown) => {
+          setFeedback({
+            message: (err as Error)?.message ?? nextCopy.languageSwitchedReloadFailed(lang),
+            canUndo: false,
+          })
+        })
       return
     }
-    const parsed = parseModFolders(rawLocalFolders, { language: lang })
-    const translated = parsed.filter((r) => (r.mod.translations?.length ?? 0) > 0).length
-    setMods((prev) => {
-      const map = new Map(prev.map((m) => [m.id, m]))
-      for (const r of parsed) map.set(r.mod.id, r.mod)
-      return [...map.values()]
-    })
-    setFeedback({
-      message: `界面语言已切换为「${lang}」，已按该语言重新匹配本地模组${
-        translated > 0 ? `（${translated} 个模组已应用译文）` : ''
-      }`,
-      canUndo: false,
-    })
+    setFeedback({ message: nextCopy.languageSwitched(lang), canUndo: false })
   }
 
   // ---- 本机 RimWorld 目录：读取 ModsConfig.xml，切换 / 保存时写回 ----
@@ -593,26 +808,123 @@ export default function App() {
     if (!localGame) return true
     try {
       const packageIds = packageIdsForEnabled(enabled, localGame.packageIdByModId)
-      const nextXml = await writeModsConfigXml(
-        localGame.xmlHandle,
-        localGame.originalXml,
-        packageIds,
-      )
+      const next =
+        localGame.writeMode === 'dev-server' || !localGame.xmlHandle
+          ? await writeActiveModsViaDevServer(packageIds, uiLanguage)
+          : {
+              originalXml: await writeModsConfigXml(
+                localGame.xmlHandle,
+                localGame.originalXml,
+                packageIds,
+                uiLanguage,
+              ),
+              activeMods: packageIds,
+            }
       setLocalGame((prev) =>
-        prev && prev.xmlHandle === localGame.xmlHandle
-          ? { ...prev, originalXml: nextXml, activeMods: packageIds }
+        prev && prev.rootName === localGame.rootName
+          ? { ...prev, originalXml: next.originalXml, activeMods: next.activeMods }
           : prev,
       )
       return true
     } catch (err) {
       setFeedback({
-        message: `写入 ${MODS_CONFIG_FILE_NAME} 失败：${
-          (err as Error)?.message ?? '未知错误'
-        }。当前配置未改变。`,
+        message: copy.writeModsConfigFailed(
+          MODS_CONFIG_FILE_NAME,
+          (err as Error)?.message ?? copy.unknownError,
+        ),
         canUndo: false,
       })
       return false
     }
+  }
+
+  /** 把当前界面上的模组设置写回本机 Mod_*.xml。演示模式或文件夹选择模式直接返回 true。 */
+  async function writeLocalModSettings(nextConfig: ConfigState): Promise<boolean> {
+    if (!localGame || localGame.writeMode !== 'dev-server') return true
+    const changes: Array<{ packageId: string; key: string; value: string }> = []
+    for (const mod of mods) {
+      const packageId = localGame.packageIdByModId[mod.id]
+      if (!packageId) continue
+      for (const setting of mod.settings) {
+        if (setting.readOnly) continue
+        const value = nextConfig.settings[settingKey(mod.id, setting.key)] ?? setting.defaultValue
+        changes.push({ packageId, key: setting.key, value })
+      }
+    }
+    if (changes.length === 0) return true
+    try {
+      await writeModSettingsViaDevServer(changes, uiLanguage)
+      return true
+    } catch (err) {
+      setFeedback({
+        message: copy.writeSettingsFailed((err as Error)?.message ?? copy.unknownError),
+        canUndo: false,
+      })
+      return false
+    }
+  }
+
+  /** 把本机读取结果写入页面状态：启用列表、模组库、组合与启动路径都改用真实数据。 */
+  async function applyLocalGameResult(result: LocalGameLoadResult, source: 'dev-server' | 'folder') {
+    const { session, mods: localMods, enabled, settings } = result
+    const baseConfig: ConfigState = {
+      enabled,
+      settings,
+      layout: layoutFromEnabled(enabled),
+    }
+    const currentCombo: Combo = {
+      id: 'local-current',
+      name: copy.localCurrentCombo,
+      note: session.version ? copy.gameVersionNote(session.version) : copy.readFromCurrentConfig,
+      updatedAt: nowLabel(),
+      config: baseConfig,
+    }
+    setLocalCombosHydrated(false)
+    let savedCombos: Combo[] = []
+    let library = localMods
+    let combosLoaded = false
+    try {
+      const records = await loadSavedComboRecords(session, uiLanguage)
+      const converted = savedRecordsToUiCombos(records, session, localMods, settings, uiLanguage)
+      savedCombos = converted.combos
+      library = [...localMods, ...converted.extraMods]
+      combosLoaded = true
+    } catch (err) {
+      setFeedback({
+        message: copy.comboStoreLoadFailed((err as Error)?.message ?? copy.unknownError),
+        canUndo: false,
+      })
+    }
+    const localInstall: Install = {
+      id: 'install-local',
+      platform: session.gameDir ? 'steam' : 'manual',
+      path: session.gameDir || copy.localDir(session.rootName),
+      version: session.version || copy.readFromModsConfig,
+    }
+    setLocalGame(session)
+    setRawLocalFolders((prev) => mergeRawFolders(prev, session.rawFolders))
+    setLiveModIconUrls(library, imageMode)
+    setMods(library)
+    setCombos([currentCombo, ...savedCombos])
+    setConfig(cloneConfig(baseConfig))
+    setActiveComboId(currentCombo.id)
+    setDirty(false)
+    setUndo(null)
+    setDisabledLayout(layoutFromEnabled(library.map((m) => m.id)))
+    setCollapsedGroups(new Set())
+    setVoiceOpen(false)
+    setModal(null)
+    setInstalls(result.installs && result.installs.length > 0 ? result.installs : [localInstall])
+    setCurrentInstallId(result.installs?.[0]?.id ?? 'install-local')
+    setPage('launch')
+    setLocalCombosHydrated(combosLoaded)
+    setFeedback({
+      message:
+        source === 'dev-server'
+          ? copy.loadedGameConfig(enabled.length, library.length, copy.versionSuffix(session.version))
+          : copy.loadedGameConfigShort(enabled.length, copy.versionSuffix(session.version)),
+      canUndo: false,
+    })
   }
 
   async function handlePickLocalGame() {
@@ -621,84 +933,11 @@ export default function App() {
     try {
       const result = await pickLocalRimWorldGame({ language: uiLanguage, knownMods: mods })
       if (!result) return
-      const { session, mods: localMods, enabled, settings } = result
-      const baseConfig: ConfigState = {
-        enabled,
-        settings,
-        layout: layoutFromEnabled(enabled),
-      }
-      const currentCombo: Combo = {
-        id: 'local-current',
-        name: '当前游戏配置',
-        note: `读取自本机 ${MODS_CONFIG_FILE_NAME}${
-          session.version ? ` · ${session.version}` : ''
-        }`,
-        updatedAt: nowLabel(),
-        config: baseConfig,
-      }
-      // 读取该目录在本浏览器保存过的组合；过滤掉引用了当前模组库中不存在模组的旧组合。
-      const knownIds = new Set(localMods.map((m) => m.id))
-      let savedCombos: Combo[] = []
-      try {
-        const raw = window.localStorage.getItem(
-          `${LOCAL_COMBOS_STORAGE_PREFIX}${session.rootName}`,
-        )
-        if (raw) {
-          const parsed = JSON.parse(raw) as Combo[]
-          if (Array.isArray(parsed)) {
-            savedCombos = parsed
-              .filter(
-                (c) =>
-                  c &&
-                  typeof c.name === 'string' &&
-                  c.id !== 'local-current' &&
-                  c.config &&
-                  Array.isArray(c.config.enabled) &&
-                  c.config.enabled.every((id) => knownIds.has(id)),
-              )
-              .map((c) => ({
-                ...c,
-                config: {
-                  ...cloneConfig(c.config),
-                  settings: { ...settings, ...c.config.settings },
-                },
-              }))
-          }
-        }
-      } catch {
-        savedCombos = []
-      }
-      const localInstall: Install = {
-        id: 'install-local',
-        platform: 'manual',
-        path: `本机目录：${session.rootName}`,
-        version: session.version || '从 ModsConfig.xml 读取',
-      }
-      setLocalGame(session)
-      setRawLocalFolders((prev) => mergeRawFolders(prev, session.rawFolders))
-      setMods(localMods)
-      setCombos([currentCombo, ...savedCombos])
-      setConfig(cloneConfig(baseConfig))
-      setActiveComboId(currentCombo.id)
-      setDirty(false)
-      setUndo(null)
-      setDisabledLayout(layoutFromEnabled(localMods.map((m) => m.id)))
-      setCollapsedGroups(new Set())
-      setVoiceOpen(false)
-      setModal(null)
-      setInstalls((prev) => [...prev.filter((i) => i.id !== 'install-local'), localInstall])
-      setCurrentInstallId('install-local')
-      setPage('launch')
-      setFeedback({
-        message: `已连接本机 ${MODS_CONFIG_FILE_NAME}：启用 ${enabled.length} 个模组${
-          session.version ? `（游戏版本 ${session.version}）` : ''
-        }；切换或保存组合时会把启用列表与顺序写回该文件`,
-        canUndo: false,
-      })
+      await applyLocalGameResult(result, 'folder')
     } catch (err) {
       setModal(null)
       setFeedback({
-        message: (err as Error)?.message ?? '读取本机 RimWorld 目录失败，请重试。',
+        message: (err as Error)?.message ?? copy.readLocalDirFailed,
         canUndo: false,
       })
     } finally {
@@ -706,12 +945,44 @@ export default function App() {
     }
   }
 
+  // 开发服务启动后自动接入本机真实配置；接口不可用时保持演示数据。
+  useEffect(() => {
+    let cancelled = false
+    void Promise.resolve()
+      .then(() => {
+        if (cancelled) return null
+        setLocalGameBusy(true)
+        return loadLocalGameFromDevServer(uiLanguage)
+      })
+      .then(async (result) => {
+        if (cancelled || !result) return
+        await applyLocalGameResult(result, 'dev-server')
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setFeedback({
+          message: (err as Error)?.message ?? copy.readLocalConfigFailed,
+          canUndo: false,
+        })
+      })
+      .finally(() => {
+        if (!cancelled) setLocalGameBusy(false)
+      })
+    return () => {
+      cancelled = true
+    }
+    // 只在页面首次打开时接入一次，避免覆盖用户随后的手动操作。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   /** 断开本机目录并恢复初始演示数据（不会改动磁盘上的 ModsConfig.xml）。 */
   function handleLeaveLocalGame() {
     const demoConfigs = initialConfigs()
     const demoActive = initialActiveCombos()['install-steam']
     setLocalGame(null)
+    setLocalCombosHydrated(false)
     setLocalGameBusy(false)
+    setLiveModIconUrls([])
     setInstalls(INITIAL_INSTALLS)
     setCurrentInstallId('install-steam')
     setConfig(cloneConfig(demoConfigs['install-steam']))
@@ -726,7 +997,7 @@ export default function App() {
     setVoiceOpen(false)
     setModal(null)
     setFeedback({
-      message: `已断开本机目录并返回演示数据（不会改动磁盘上的 ${MODS_CONFIG_FILE_NAME}）`,
+      message: copy.disconnectedDemo(MODS_CONFIG_FILE_NAME),
       canUndo: false,
     })
   }
@@ -735,7 +1006,9 @@ export default function App() {
   async function handleSaveCombo(name: string, overwriteId?: string) {
     const ok = await writeLocalActiveMods(currentConfig.enabled)
     if (!ok) return
-    const writeNote = localGame ? `，并写入本机 ${MODS_CONFIG_FILE_NAME}` : ''
+    const settingsOk = await writeLocalModSettings(currentConfig)
+    if (!settingsOk) return
+    const writeNote = localGame ? copy.wroteLocalFile(MODS_CONFIG_FILE_NAME) : ''
     const overwriteTarget = overwriteId ? combos.find((c) => c.id === overwriteId) : null
     const returnTo = modal?.type === 'save' ? modal.returnTo : undefined
     if (overwriteTarget) {
@@ -751,7 +1024,7 @@ export default function App() {
       setDirty(false)
       setModal(null)
       if (!returnTo) {
-        setFeedback({ message: `已覆盖组合「${overwriteTarget.name}」${writeNote}`, canUndo: false })
+        setFeedback({ message: copy.overwroteCombo(overwriteTarget.name, writeNote), canUndo: false })
         return
       }
       if (returnTo.via === 'gui') {
@@ -764,7 +1037,7 @@ export default function App() {
     const newCombo: Combo = {
       id: `combo-${Date.now()}`,
       name,
-      note: '由当前配置保存',
+      note: copy.savedFromCurrent,
       updatedAt: nowLabel(),
       config: cloneConfig(currentConfig),
     }
@@ -773,7 +1046,7 @@ export default function App() {
     setDirty(false)
     setModal(null)
     if (!returnTo) {
-      setFeedback({ message: `已保存组合「${name}」${writeNote}`, canUndo: false })
+      setFeedback({ message: copy.savedCombo(name, writeNote), canUndo: false })
       return
     }
     if (returnTo.via === 'gui') {
@@ -787,6 +1060,8 @@ export default function App() {
   async function applySwitch(combo: Combo) {
     const ok = await writeLocalActiveMods(combo.config.enabled)
     if (!ok) return
+    const settingsOk = await writeLocalModSettings(combo.config)
+    if (!settingsOk) return
     setUndo({
       kind: 'combo',
       config: cloneConfig(currentConfig),
@@ -799,9 +1074,10 @@ export default function App() {
     setModal(null)
     setVoiceOpen(false)
     setFeedback({
-      message: localGame
-        ? `已切换到「${combo.name}」，并写入本机 ${MODS_CONFIG_FILE_NAME}`
-        : `已切换到「${combo.name}」`,
+      message: copy.switchedCombo(
+        combo.id === 'local-current' ? copy.localCurrentCombo : combo.name,
+        localGame ? MODS_CONFIG_FILE_NAME : undefined,
+      ),
       canUndo: true,
     })
   }
@@ -811,14 +1087,16 @@ export default function App() {
     const u = undo
     const ok = await writeLocalActiveMods(u.config.enabled)
     if (!ok) return
+    const settingsOk = await writeLocalModSettings(u.config)
+    if (!settingsOk) return
     setConfig(cloneConfig(u.config))
     setActiveComboId(u.activeComboId)
     setDirty(u.dirty)
     setUndo(null)
     setFeedback({
       message: localGame
-        ? `已撤销，恢复切换前的配置并写入本机 ${MODS_CONFIG_FILE_NAME}`
-        : '已撤销，恢复切换前的配置',
+        ? copy.undoSwitch(MODS_CONFIG_FILE_NAME)
+        : copy.undoSwitch(),
       canUndo: false,
     })
   }
@@ -829,7 +1107,7 @@ export default function App() {
   }
 
   async function handlePickLocalWorkspace() {
-    const workspace = await pickLocalWorkspace()
+    const workspace = await pickLocalWorkspace(uiLanguage)
     if (!workspace) return
     const savedNext: Record<string, DevPackage> = {}
     const draftsNext: Record<string, DevPackage> = {}
@@ -845,7 +1123,7 @@ export default function App() {
     setDevModule('package')
     setUndo(null)
     setFeedback({
-      message: `已打开本地模组工作区「${workspace.folderName}」：读取到 ${workspace.mods.length} 个模组`,
+      message: copy.openedWorkspace(workspace.folderName, workspace.mods.length),
       canUndo: false,
     })
   }
@@ -857,7 +1135,7 @@ export default function App() {
     setDevModule('package')
     setUndo(null)
     setFeedback({
-      message: '已返回演示工作区（模拟数据，不读写真实文件）',
+      message: copy.backToDemoWorkspace,
       canUndo: false,
     })
   }
@@ -865,8 +1143,8 @@ export default function App() {
   async function handleSavePackage(modId: string, draft: DevPackage) {
     if (localWorkspace) {
       const target = localWorkspace.mods.find((m) => m.id === modId)
-      if (!target) throw new Error('找不到对应的本地模组记录，请重新选择工作区。')
-      const result = await writeLocalPackage(target, draft)
+      if (!target) throw new Error(copy.missingLocalMod)
+      const result = await writeLocalPackage(target, draft, uiLanguage)
       setLocalWorkspace({
         ...localWorkspace,
         mods: localWorkspace.mods.map((m) => (m.id === modId ? applyLocalWrite(m, result) : m)),
@@ -875,9 +1153,10 @@ export default function App() {
       setPackageDrafts((prev) => ({ ...prev, [modId]: result.pkg }))
       setUndo(null)
       setFeedback({
-        message: `已写入「${result.pkg.name}」的模组包资料${
-          result.files.length > 0 ? `：${result.files.join('、')}` : '（无文件变化）'
-        }`,
+        message: copy.wrotePackage(
+          result.pkg.name,
+          result.files.length > 0 ? `：${result.files.join(copy.filesJoiner)}` : copy.noFileChanges,
+        ),
         canUndo: false,
       })
       return
@@ -900,7 +1179,7 @@ export default function App() {
     }
     setUndo(null)
     setFeedback({
-      message: `已保存「${pkg.name}」的模组资料（演示工作区，仅保存在当前页面）`,
+      message: copy.savedDemoPackage(pkg.name),
       canUndo: false,
     })
   }
@@ -919,8 +1198,22 @@ export default function App() {
     if (!enabled && page === 'dev') setPage('launch')
     setFeedback({
       message: enabled
-        ? '已启用开发者模式：侧栏显示「开发者」分组'
-        : '已关闭开发者模式：侧栏隐藏「开发者」分组',
+        ? copy.developerOn
+        : copy.developerOff,
+      canUndo: false,
+    })
+  }
+
+  /** 切换模组图片显示方式，并立即刷新各页图标。 */
+  function handleImageModeChange(mode: ModImageMode) {
+    setImageMode(mode)
+    setFeedback({
+      message:
+        mode === 'preview'
+          ? copy.imageModePreviewOnly
+          : mode === 'preview-fill'
+            ? copy.imageModeFillMsg
+            : copy.imageModeIconOnly,
       canUndo: false,
     })
   }
@@ -957,7 +1250,7 @@ export default function App() {
     setCurrentInstallId(install.id)
     setModal(null)
     setFeedback({
-      message: `启动路径已改为 ${PLATFORM_LABEL[install.platform]} · ${install.path}`,
+      message: copy.launchPathChanged(PLATFORM_LABEL[install.platform], install.path),
       canUndo: false,
     })
   }
@@ -980,11 +1273,11 @@ export default function App() {
       const next = remaining[0]
       setCurrentInstallId(next.id)
       setFeedback({
-        message: `已删除 ${label}，启动路径改用 ${PLATFORM_LABEL[next.platform]} · ${next.path}`,
+        message: copy.deletedPathAndFallback(label, PLATFORM_LABEL[next.platform], next.path),
         canUndo: false,
       })
     } else {
-      setFeedback({ message: `已删除 ${label}`, canUndo: false })
+      setFeedback({ message: copy.deletedPath(label), canUndo: false })
     }
   }
 
@@ -992,10 +1285,22 @@ export default function App() {
     if (scanning) return
     setScanning(true)
     setScanInfo('')
-    window.setTimeout(() => {
-      setScanning(false)
-      setScanInfo(`已重新扫描：发现 ${installs.length} 个环世界安装位置`)
-    }, 700)
+    void listInstallsViaDevServer(uiLanguage)
+      .then((found) => {
+        if (found.length > 0) {
+          setInstalls(found)
+          if (!found.some((item) => item.id === currentInstallId)) {
+            setCurrentInstallId(found[0].id)
+          }
+        }
+        setScanInfo(copy.rescannedInstalls(found.length))
+      })
+      .catch((err: unknown) => {
+        setScanInfo((err as Error)?.message ?? copy.scanFailed)
+      })
+      .finally(() => {
+        setScanning(false)
+      })
   }
 
   /**
@@ -1005,8 +1310,36 @@ export default function App() {
   function handleRefreshMods() {
     if (refreshingMods) return
     setRefreshingMods(true)
+    if (localGame?.writeMode === 'dev-server') {
+      void loadLocalGameFromDevServer(uiLanguage)
+        .then((result) => {
+          if (!result) throw new Error(copy.apiUnavailable)
+          const enabledIds = new Set(result.mods.map((mod) => mod.id))
+          setMods(result.mods)
+          setLiveModIconUrls(result.mods, imageMode)
+          setLocalGame(result.session)
+          setConfig((prev) => ({
+            ...prev,
+            enabled: prev.enabled.filter((id) => enabledIds.has(id)),
+          }))
+          setFeedback({
+            message: copy.refreshedMods(result.mods.length, config.enabled.length),
+            canUndo: false,
+          })
+        })
+        .catch((err: unknown) => {
+          setFeedback({
+            message: (err as Error)?.message ?? copy.refreshFailed,
+            canUndo: false,
+          })
+        })
+        .finally(() => {
+          setRefreshingMods(false)
+        })
+      return
+    }
     window.setTimeout(() => {
-      // 演示模式以内置模组库为底；本机模式保留当前模组库（不把演示模组混入真实配置）。
+      // 演示模式以内置模组库为底；文件夹选择模式保留当前模组库。
       const map = new Map<string, ModInfo>(localGame ? [] : MODS.map((m) => [m.id, m]))
       if (localGame) {
         for (const m of mods) map.set(m.id, m)
@@ -1020,33 +1353,58 @@ export default function App() {
         for (const pkg of localGame.activeMods) {
           const candidate =
             localGame.modIdByPackageId[pkg.toLowerCase()] ?? modIdForPackage(pkg)
-          if (!map.has(candidate)) map.set(candidate, makePlaceholderMod(pkg, candidate))
+          if (!map.has(candidate)) map.set(candidate, makePlaceholderMod(pkg, candidate, uiLanguage))
         }
       }
       const nextMods = [...map.values()]
       setMods(nextMods)
       setRefreshingMods(false)
       setFeedback({
-        message: `已刷新模组列表：共 ${nextMods.length} 个模组，当前启用 ${config.enabled.length} 个`,
+        message: copy.refreshedMods(nextMods.length, config.enabled.length),
         canUndo: false,
       })
     }, 600)
   }
 
   function handleLaunch() {
-    const comboLabel = activeCombo ? `组合「${activeCombo.name}」` : '当前自定义配置'
-    setFeedback({
-      message: localGame
-        ? `本机 ${MODS_CONFIG_FILE_NAME} 已同步为${comboLabel}；请在 Steam 或游戏目录中启动 RimWorld（网页原型无法直接拉起桌面程序）`
-        : `正在用${comboLabel}启动 RimWorld（${PLATFORM_LABEL[install.platform]} 安装，模拟启动）`,
-      canUndo: false,
-    })
+    const comboLabel = activeCombo
+      ? copy.comboQuoted(activeCombo.id === 'local-current' ? copy.localCurrentCombo : activeCombo.name)
+      : copy.currentCustomConfig
+    if (!localGame || localGame.writeMode !== 'dev-server') {
+      setFeedback({
+        message: localGame
+          ? copy.launchNeedsDevServer(comboLabel, MODS_CONFIG_FILE_NAME)
+          : copy.launchingSimulated(comboLabel, PLATFORM_LABEL[install.platform]),
+        canUndo: false,
+      })
+      return
+    }
+    void (async () => {
+      const ok = await writeLocalActiveMods(config.enabled)
+      if (!ok) return
+      const settingsOk = await writeLocalModSettings(config)
+      if (!settingsOk) return
+      try {
+        const result = await launchGameViaDevServer(localGame.gameDir || install.path, uiLanguage)
+        setFeedback({
+          message: result.alreadyRunning
+            ? copy.gameAlreadyRunning(result.exePath)
+            : copy.gameStarted(result.exePath),
+          canUndo: false,
+        })
+      } catch (err) {
+        setFeedback({
+          message: (err as Error)?.message ?? copy.launchFailed,
+          canUndo: false,
+        })
+      }
+    })()
   }
 
   function useGuiInstead() {
     setVoiceOpen(false)
     setPage('combos')
-    setFeedback({ message: '已关闭语音切换。请在下方组合卡片点「切换到此组合」。', canUndo: false })
+    setFeedback({ message: copy.voiceClosed, canUndo: false })
   }
 
   /** 点击按钮时在指针位置生成扩散波纹；尊重「减少动态效果」系统偏好。 */
@@ -1072,23 +1430,23 @@ export default function App() {
 
   const navGroups: { label: string; items: { id: Page; label: string; hint?: string }[] }[] = [
     {
-      label: '常规',
+      label: copy.navGeneral,
       items: [
-        { id: 'launch', label: '启动' },
-        { id: 'combos', label: '组合' },
-        { id: 'mods', label: 'Mod' },
-        { id: 'settings', label: '设置' },
+        { id: 'launch', label: copy.navLaunch },
+        { id: 'combos', label: copy.navCombos },
+        { id: 'mods', label: copy.navMods },
+        { id: 'settings', label: copy.navSettings },
       ],
     },
     ...(developerMode
       ? [
           {
-            label: '开发者',
+            label: copy.navDeveloper,
             items: [
               {
                 id: 'dev' as Page,
-                label: '模组管理',
-                hint: dirtyPackageIds.size > 0 ? `${dirtyPackageIds.size} 未保存` : undefined,
+                label: copy.navModManage,
+                hint: dirtyPackageIds.size > 0 ? copy.unsavedCount(dirtyPackageIds.size) : undefined,
               },
             ],
           },
@@ -1101,14 +1459,14 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark" aria-hidden>
-            R
+            {productMark(uiLanguage)}
           </div>
           <div>
-            <div className="brand-name">RimDeck</div>
-            <div className="brand-sub">环世界模组管理原型</div>
+            <div className="brand-name">{productName(uiLanguage)}</div>
+            <div className="brand-sub">{productSubtitle(uiLanguage)}</div>
           </div>
         </div>
-        <nav className="nav" aria-label="主导航">
+        <nav className="nav" aria-label={copy.navMain}>
           {navGroups.map((g) => (
             <div key={g.label} className="nav-group">
               <div className="nav-group-label">{g.label}</div>
@@ -1129,16 +1487,16 @@ export default function App() {
         </nav>
         <div className="launch-dock">
           <div className="dock-current">
-            <span className="dock-label">当前组合</span>
-            <span className="dock-combo">{activeCombo ? activeCombo.name : '自定义配置'}</span>
+            <span className="dock-label">{copy.currentCombo}</span>
+            <span className="dock-combo">{activeCombo ? (activeCombo.id === 'local-current' ? copy.localCurrentCombo : activeCombo.name) : copy.customConfig}</span>
             {dockDirtyPresence.mounted && (
               <span className={`dock-dirty${dockDirtyPresence.closing ? ' is-closing' : ''}`}>
-                未保存
+                {copy.unsaved}
               </span>
             )}
           </div>
           <button type="button" className="dock-launch-btn" onClick={handleLaunch}>
-            启动游戏
+            {copy.launchGame}
           </button>
           <div className="dock-actions">
             <div className="dock-menu-wrap">
@@ -1149,13 +1507,13 @@ export default function App() {
                 aria-expanded={quickMenuOpen}
                 onClick={() => setQuickMenuOpen((v) => !v)}
               >
-                切换组合 {quickMenuOpen ? '▴' : '▾'}
+                {copy.switchCombo} {quickMenuOpen ? '▴' : '▾'}
               </button>
               {quickMenuPresence.mounted && (
                 <div
                   className={`quick-menu${quickMenuPresence.closing ? ' is-closing' : ''}`}
                   role="menu"
-                  aria-label="快速切换组合"
+                  aria-label={copy.quickSwitchCombo}
                 >
                   {combos.map((c) => {
                     const isActive = c.id === activeComboId
@@ -1172,10 +1530,10 @@ export default function App() {
                         }}
                       >
                         <span className="quick-menu-name">
-                          {c.name}
-                          {isActive && <span className="quick-menu-tag">当前</span>}
+                          {c.id === 'local-current' ? copy.localCurrentCombo : c.name}
+                          {isActive && <span className="quick-menu-tag">{copy.current}</span>}
                         </span>
-                        <span className="quick-menu-sub">{c.config.enabled.length} 个 mod</span>
+                        <span className="quick-menu-sub">{copy.modCountShort(c.config.enabled.length)}</span>
                       </button>
                     )
                   })}
@@ -1187,16 +1545,22 @@ export default function App() {
               className="dock-small-btn dock-voice-btn"
               onClick={() => setVoiceOpen(true)}
             >
-              🎙 语音切换
+              🎙 {copy.voiceSwitch}
             </button>
           </div>
         </div>
         <div className="sidebar-foot">
           <div className="small">
-            {localGame ? `本机 · ${localGame.rootName}` : '原型 · 模拟数据'}
+            {localGame
+              ? localGame.version
+                ? copy.rimworldVersion(localGame.version)
+                : copy.gameConfigRead
+              : localGameBusy
+                ? copy.readingConfig
+                : copy.demoData}
           </div>
           <div className="small muted-light">
-            {localGame ? `写回 ${MODS_CONFIG_FILE_NAME}` : '可选读取本地模组文件夹'}
+            {localGame ? copy.enabledModCount(currentConfig.enabled.length) : ''}
           </div>
         </div>
       </aside>
@@ -1205,21 +1569,21 @@ export default function App() {
         <header className="topbar">
           <div className="topbar-title">
             <h1 key={shownPage} className={pageClosing ? 'is-leaving' : undefined}>
-              {PAGE_TITLES[shownPage]}
+              {shownPage === 'launch'
+                ? copy.navLaunch
+                : shownPage === 'combos'
+                  ? copy.navCombos
+                  : shownPage === 'mods'
+                    ? copy.navMods
+                    : shownPage === 'settings'
+                      ? copy.navSettings
+                      : copy.navModManage}
             </h1>
           </div>
           <div className="topbar-status">
-            {localGame && (
-              <span
-                className="pill pill-ok"
-                title={`已连接本机目录 ${localGame.rootName}；切换或保存组合时写回 ${MODS_CONFIG_FILE_NAME}`}
-              >
-                本机 · {localGame.rootName}
-              </span>
-            )}
-            <span className="pill pill-plain">当前组合：{activeCombo ? activeCombo.name : '自定义配置'}</span>
+            <span className="pill pill-plain">{copy.currentComboPill(activeCombo ? (activeCombo.id === 'local-current' ? copy.localCurrentCombo : activeCombo.name) : copy.customConfig)}</span>
             <span className={`pill ${dirty ? 'pill-warn' : 'pill-ok'}`}>
-              {dirty ? '● 有未保存的改动' : '✓ 已保存'}
+              {dirty ? copy.unsavedChanges : copy.saved}
             </span>
           </div>
         </header>
@@ -1240,13 +1604,13 @@ export default function App() {
                     void handleUndo()
                   }}
                 >
-                  撤销
+                  {copy.undo}
                 </button>
               )}
               <button
                 type="button"
                 className="icon-btn icon-btn-dark"
-                aria-label="关闭提示"
+                aria-label={copy.closeNotice}
                 onClick={() => setFeedback(null)}
               >
                 ✕
@@ -1257,8 +1621,8 @@ export default function App() {
 
         <main
           className={`content${shownPage === 'mods' ? ' content-mods' : ''}${
-            shownPage === 'dev' ? ' content-dev' : ''
-          }${pageClosing ? ' is-leaving' : ''}`}
+            shownPage === 'combos' ? ' content-combos' : ''
+          }${shownPage === 'dev' ? ' content-dev' : ''}${pageClosing ? ' is-leaving' : ''}`}
           key={shownPage}
         >
           {shownPage === 'launch' && (
@@ -1269,6 +1633,7 @@ export default function App() {
               dirty={dirty}
               mods={mods}
               modById={modById}
+              imageMode={imageMode}
               onOpenPath={() => {
                 setScanInfo('')
                 setModal({ type: 'path' })
@@ -1286,6 +1651,7 @@ export default function App() {
               activeComboId={activeComboId}
               dirty={dirty}
               modById={modById}
+              imageMode={imageMode}
               onStartSwitch={startSwitchFromGui}
               onSaveClick={() => setModal({ type: 'save' })}
               onVoiceClick={() => setVoiceOpen(true)}
@@ -1316,6 +1682,7 @@ export default function App() {
               onRefreshMods={handleRefreshMods}
               onStartSwitch={startSwitchFromGui}
               onGoCombos={() => setPage('combos')}
+              imageMode={imageMode}
             />
           )}
           {shownPage === 'settings' && (
@@ -1325,6 +1692,8 @@ export default function App() {
               onLanguageChange={handleUiLanguageChange}
               developerMode={developerMode}
               onDeveloperModeChange={handleDeveloperModeChange}
+              imageMode={imageMode}
+              onImageModeChange={handleImageModeChange}
               onOpenPath={() => {
                 setScanInfo('')
                 setModal({ type: 'path' })
@@ -1363,6 +1732,7 @@ export default function App() {
           currentConfig={currentConfig}
           mods={mods}
           dirty={dirty}
+          imageMode={imageMode}
           closing={voicePresence.closing}
           onClose={() => setVoiceOpen(false)}
           onConfirm={handleVoiceConfirm}
@@ -1375,7 +1745,7 @@ export default function App() {
           combos={combos}
           config={currentConfig}
           mods={mods}
-          defaultName={shownModal.returnTo ? `组合-${combos.length}` : ''}
+          defaultName={shownModal.returnTo ? copy.defaultComboName(combos.length) : ''}
           writeTarget={localGame ? MODS_CONFIG_FILE_NAME : undefined}
           closing={modalPresence.closing}
           onCancel={() => setModal(null)}
@@ -1387,6 +1757,7 @@ export default function App() {
           combo={shownModal.combo}
           currentConfig={currentConfig}
           mods={mods}
+          imageMode={imageMode}
           writeTarget={localGame ? MODS_CONFIG_FILE_NAME : undefined}
           closing={modalPresence.closing}
           onCancel={() => setModal(null)}
@@ -1453,6 +1824,7 @@ function CombosPage({
   activeComboId,
   dirty,
   modById,
+  imageMode,
   onStartSwitch,
   onSaveClick,
   onVoiceClick,
@@ -1463,54 +1835,71 @@ function CombosPage({
   activeComboId: string | null
   dirty: boolean
   modById: Record<string, ModInfo>
+  imageMode: ModImageMode
   onStartSwitch: (combo: Combo) => void
   onSaveClick: () => void
   onVoiceClick: () => void
 }) {
+  const copy = useUiCopy()
+  const language = useUiLanguage()
+  const currentChipIds = config.enabled.slice(0, ENABLED_CHIP_LIMIT)
+  const currentChipExtra = config.enabled.length - currentChipIds.length
   return (
     <div className="stack">
       <section className="panel current-panel">
         <div className="current-head">
           <div>
-            <div className="eyebrow">当前配置</div>
-            <h2>{activeCombo ? activeCombo.name : '未保存的自定义配置'}</h2>
+            <div className="eyebrow">{copy.currentConfig}</div>
+            <h2>{activeCombo ? (activeCombo.id === 'local-current' ? copy.localCurrentCombo : activeCombo.name) : copy.unsavedCustomConfig}</h2>
             <p className="muted">
               {dirty
-                ? '有未保存的改动。保存为组合后，才能以后一键切回这套配置。'
+                ? copy.comboDirtyHint
                 : activeCombo
-                  ? '当前启用项、顺序与设置和这套组合保存时一致。'
-                  : '还没有保存为组合。'}
+                  ? copy.comboCleanHint
+                  : copy.comboUnsavedHint}
             </p>
           </div>
           <div className="current-actions">
             <button type="button" className="btn btn-primary" onClick={onSaveClick}>
-              保存当前为组合
+              {copy.saveCurrentCombo}
             </button>
             <button type="button" className="btn btn-voice" onClick={onVoiceClick}>
-              <span aria-hidden>🎙</span> 语音切换
+              <span aria-hidden>🎙</span> {copy.voiceSwitch}
             </button>
           </div>
         </div>
         <div className="current-mods">
-          <span className="muted small">已启用（按加载顺序）：</span>
+          <span className="muted small">{copy.enabledByLoadOrder}</span>
           {config.enabled.length === 0 ? (
-            <span className="muted small">（无）</span>
+            <span className="muted small">{copy.none}</span>
           ) : (
-            config.enabled.map((id) => (
-              <span className="chip-static" key={id}>
-                <ModIcon modId={id} name={modById[id]?.name ?? id} size={16} />
-                {modById[id]?.name ?? id}
-              </span>
-            ))
+            <>
+              {currentChipIds.map((id) => (
+                <span className="chip-static" key={id}>
+                  <ModIcon
+                    modId={id}
+                    name={modById[id]?.name ?? id}
+                    size={16}
+                    src={displayModImageUrl(modById[id], imageMode)}
+                  />
+                  {modById[id]?.name ?? id}
+                </span>
+              ))}
+              {currentChipExtra > 0 && (
+                <span className="chip-static chip-more" title={copy.remainingMods(currentChipExtra)}>
+                  +{currentChipExtra}
+                </span>
+              )}
+            </>
           )}
         </div>
-        <p className="muted small">也可以点「语音切换」后说：切到某套组合。系统会先预览变化，再让你确认。</p>
+        <p className="muted small">{copy.voiceHint}</p>
       </section>
 
-      <section>
+      <section className="combo-saved">
         <div className="section-head">
-          <h2>已保存的组合</h2>
-          <span className="muted small">共 {combos.length} 套 · 组合即一套 mod 组合包（启用 + 顺序 + 设置）</span>
+          <h2>{copy.savedCombos}</h2>
+          <span className="muted small">{copy.comboCountHint(combos.length)}</span>
         </div>
         <div className="combo-grid">
           {combos.map((c) => {
@@ -1519,35 +1908,75 @@ function CombosPage({
             return (
               <article key={c.id} className={`combo-card ${isActive ? 'is-active' : ''}`}>
                 <div className="combo-card-head">
-                  <h3>{c.name}</h3>
-                  {isActive && <span className="pill pill-ok">当前使用中</span>}
+                  <h3>{c.id === 'local-current' ? copy.localCurrentCombo : c.name}</h3>
+                  {isActive && <span className="pill pill-ok">{copy.inUse}</span>}
                 </div>
                 <p className="muted small combo-note">{c.note}</p>
-                <div className="combo-mod-icons">
-                  {c.config.enabled.map((id) => (
-                    <span key={id} title={modById[id]?.name ?? id}>
-                      <ModIcon modId={id} name={modById[id]?.name ?? id} size={22} />
-                    </span>
-                  ))}
-                </div>
+                <ComboModIcons
+                  enabledIds={c.config.enabled}
+                  modById={modById}
+                  imageMode={imageMode}
+                />
                 <p className="small">
-                  <strong>启用 {c.config.enabled.length} 个：</strong>
-                  {comboModNames(c, modById)}
+                  <strong>{copy.enabledCountLabel(c.config.enabled.length)}</strong>
+                  {summarizeEnabledNames(c.config.enabled, modById, language)}
                 </p>
-                <p className="muted small">更新于 {c.updatedAt}</p>
+                <p className="muted small">{copy.updatedAt(c.updatedAt)}</p>
                 <button
                   type="button"
                   className="btn btn-primary"
                   disabled={isDisabled}
                   onClick={() => onStartSwitch(c)}
                 >
-                  {isActive ? (dirty ? '还原到此组合' : '当前使用中') : '切换到此组合'}
+                  {isActive ? (dirty ? copy.restoreCombo : copy.inUse) : copy.switchToCombo}
                 </button>
               </article>
             )
           })}
         </div>
       </section>
+    </div>
+  )
+}
+
+/** 组合卡片图标墙：只画出有图的模组，超出上限时用「+N」收尾。 */
+function ComboModIcons({
+  enabledIds,
+  modById,
+  imageMode,
+}: {
+  enabledIds: string[]
+  modById: Record<string, ModInfo>
+  imageMode: ModImageMode
+}) {
+  const copy = useUiCopy()
+  const picturedIds = enabledIds.filter((id) =>
+    hasVisibleModImage(id, displayModImageUrl(modById[id], imageMode), imageMode),
+  )
+  const shownIds = picturedIds.slice(0, COMBO_ICON_LIMIT)
+  const extra = picturedIds.length - shownIds.length
+  if (shownIds.length === 0) return null
+  return (
+    <div className="combo-mod-icons">
+      {shownIds.map((id) => {
+        const preview = displayModImageIsPreview(modById[id], imageMode)
+        return (
+          <span key={id} title={modById[id]?.name ?? id}>
+            <ModIcon
+              modId={id}
+              name={modById[id]?.name ?? id}
+              size={MOD_ICON_COMBO_SIZE}
+              aspect={preview ? 'preview' : 'square'}
+              src={displayModImageUrl(modById[id], imageMode)}
+            />
+          </span>
+        )
+      })}
+      {extra > 0 && (
+        <span className="combo-mod-icons-more" title={copy.remainingPicturedMods(extra)}>
+          +{extra}
+        </span>
+      )}
     </div>
   )
 }
@@ -1579,6 +2008,7 @@ function ModsPage({
   onRefreshMods,
   onStartSwitch,
   onGoCombos,
+  imageMode,
 }: {
   config: ConfigState
   dirty: boolean
@@ -1611,7 +2041,10 @@ function ModsPage({
   onRefreshMods: () => void
   onStartSwitch: (combo: Combo) => void
   onGoCombos: () => void
+  imageMode: ModImageMode
 }) {
+  const copy = useUiCopy()
+  const language = useUiLanguage()
   const byId = Object.fromEntries(mods.map((m) => [m.id, m]))
   const enabledIds = flattenLayout(layout).filter((id) => byId[id])
   const disabledIds = flattenLayout(disabledLayout).filter((id) => byId[id])
@@ -1879,14 +2312,10 @@ function ModsPage({
     const dropBefore = activeDrop?.side === 'before'
     const dropAfter = activeDrop?.side === 'after'
     const dropGroup = activeDrop?.side === 'group'
-    // 说明文本包含简介与无设置项时的说明，统一按同一段计算 2 行上限（回车也计入行数）。
-    const descriptionText =
-      mod.settings.length === 0
-        ? [mod.description.trim(), mod.settingsNote ?? '该模组没有可调整的模组设置项。']
-            .filter(Boolean)
-            .join('\n')
-        : mod.description
+    // 简介只显示模组简介。没有简介时写「该模组无简介」，不把设置说明拼进来。
+    const descriptionText = mod.description.trim() || copy.noDescription
     const order = isEnabled ? (enabledOrderIndex.get(id) ?? siblingIndex) + 1 : siblingIndex + 1
+    const sourceLabelText = modSourceLabel(mod.source, language)
     return (
       <li
         key={id}
@@ -1894,7 +2323,7 @@ function ModsPage({
           isDragging ? 'is-dragging' : ''
         } ${dropBefore ? 'drop-before' : ''} ${dropAfter ? 'drop-after' : ''} ${
           dropGroup ? 'drop-group' : ''
-        }`}
+        }${mod.previewUrl ? ' has-preview' : ''}`}
         draggable
         aria-posinset={siblingIndex + 1}
         aria-setsize={siblingCount}
@@ -1904,6 +2333,16 @@ function ModsPage({
         onDragOver={(e) => handleModRowDragOver(e, col, dropKey)}
         onDrop={(e) => handleDrop(e, col)}
       >
+        {/* 有 Preview 的卡片用半透明封面做底图；没有预览图时保持原来的纯色底。 */}
+        {mod.previewUrl && (
+          <img
+            className="mod-row-preview"
+            src={mod.previewUrl}
+            alt=""
+            loading="lazy"
+            draggable={false}
+          />
+        )}
         {/* 仅「已启用」列显示行内前导序号（加载顺序）；「未启用」列顺序不参与加载，隐藏数字以免误导。 */}
         {isEnabled && (
           <div className="mod-order" aria-hidden="true">
@@ -1914,7 +2353,13 @@ function ModsPage({
           <div className="mod-main">
             {/* 图标与名称、版本号+作者作为一个头部子分组；图标相对两行文字垂直居中。 */}
             <div className="mod-head">
-              <ModIcon modId={id} name={mod.name} size={36} />
+              <ModIcon
+                modId={id}
+                name={mod.name}
+                size={MOD_ICON_STANDARD_SIZE}
+                aspect={displayModImageIsPreview(mod, imageMode) ? 'preview' : 'square'}
+                src={displayModImageUrl(mod, imageMode)}
+              />
               <div className="mod-head-text">
                 <div className="mod-title-row">
                   <strong
@@ -1924,10 +2369,11 @@ function ModsPage({
                   >
                     {mod.name}
                   </strong>
-                  {mod.importedFrom && <span className="pill pill-plain">本地读取</span>}
-                  {mod.isTranslation && <span className="pill pill-trans">翻译模组</span>}
+                  {/* 名称旁用来源标识区分官方、本地和创意工坊；简介留给模组原文或官方译文。 */}
+                  {sourceLabelText && <span className="pill pill-plain">{sourceLabelText}</span>}
+                  {mod.isTranslation && <span className="pill pill-trans">{copy.translationMod}</span>}
                   {(mod.translations?.length ?? 0) > 0 && (
-                    <span className="pill pill-trans">已应用译文</span>
+                    <span className="pill pill-trans">{copy.translationApplied}</span>
                   )}
                 </div>
                 <p
@@ -1948,13 +2394,13 @@ function ModsPage({
             </p>
             {mod.settings.length === 0 && (mod.translationTargets?.length ?? 0) > 0 && (
               <p className="mod-translation-target small">
-                <strong>提供译文：</strong>
+                <strong>{copy.providesTranslation}</strong>
                 {mod.translationTargets
                   ?.map(
                     (t) =>
                       `「${t.modName}」${
                         t.translatedSettings !== undefined
-                          ? `（翻译 ${t.translatedSettings} 项设置）`
+                          ? copy.translatedSettings(t.translatedSettings)
                           : ''
                       }`,
                   )
@@ -2004,8 +2450,8 @@ function ModsPage({
         startOrder === null
           ? ''
           : endOrder !== null && endOrder !== startOrder
-            ? `顺序 ${startOrder}–${endOrder}`
-            : `顺序 ${startOrder}`
+            ? copy.orderRange(startOrder, endOrder)
+            : copy.orderRange(startOrder, startOrder)
     }
     const activeDrop =
       drag &&
@@ -2028,8 +2474,8 @@ function ModsPage({
             type="button"
             className="btn btn-small mod-group-toggle"
             aria-expanded={!collapsed}
-            aria-label={`${collapsed ? '展开' : '折叠'}分组 ${group.name || '未命名分组'}`}
-            title={collapsed ? '展开分组' : '折叠分组'}
+            aria-label={copy.expandNamedGroup(collapsed, group.name || copy.unnamedGroup)}
+            title={collapsed ? copy.expandGroup : copy.collapseGroup}
             onClick={() => onGroupToggleCollapsed(group.id)}
           >
             {collapsed ? '▸' : '▾'}
@@ -2038,15 +2484,15 @@ function ModsPage({
             className="mod-group-name"
             value={group.name}
             spellCheck={false}
-            aria-label="分组名称"
-            placeholder="未命名分组"
+            aria-label={copy.groupName}
+            placeholder={copy.unnamedGroup}
             onChange={(e) => onGroupRename(col, group.id, e.target.value)}
           />
           <span
             className="muted small mod-group-meta"
-            title={`${childIds.length} 个模组${orderText ? ` · ${orderText}` : ''}`}
+            title={`${copy.modsInGroup(childIds.length)}${orderText ? ` · ${orderText}` : ''}`}
           >
-            {childIds.length} 个模组
+            {copy.modsInGroup(childIds.length)}
             {orderText && <span className="mod-group-order"> · {orderText}</span>}
           </span>
           <div className="mod-group-actions">
@@ -2054,8 +2500,8 @@ function ModsPage({
               type="button"
               className="btn btn-small"
               disabled={siblingIndex === 0}
-              aria-label={`上移分组 ${group.name || '未命名分组'}`}
-              title="上移分组"
+              aria-label={copy.moveNamedGroupUp(group.name || copy.unnamedGroup)}
+              title={copy.moveGroupUp}
               onClick={() => onMoveNode(col, key, -1)}
             >
               ↑
@@ -2064,8 +2510,8 @@ function ModsPage({
               type="button"
               className="btn btn-small"
               disabled={siblingIndex === siblingCount - 1}
-              aria-label={`下移分组 ${group.name || '未命名分组'}`}
-              title="下移分组"
+              aria-label={copy.moveNamedGroupDown(group.name || copy.unnamedGroup)}
+              title={copy.moveGroupDown}
               onClick={() => onMoveNode(col, key, 1)}
             >
               ↓
@@ -2073,11 +2519,11 @@ function ModsPage({
             <button
               type="button"
               className="btn btn-small"
-              aria-label={`移除分组 ${group.name || '未命名分组'}`}
-              title="移除分组（子项保留在原位置）"
+              aria-label={copy.removeNamedGroup(group.name || copy.unnamedGroup)}
+              title={copy.removeGroupKeepItems}
               onClick={() => onGroupRemove(col, group.id)}
             >
-              移除组
+              {copy.removeGroup}
             </button>
           </div>
         </div>
@@ -2118,14 +2564,14 @@ function ModsPage({
   return (
     <div className="mods-page">
       <div className="mods-columns">
-        <section className={columnClass('disabled')} aria-label="未启用的模组">
+        <section className={columnClass('disabled')} aria-label={copy.disabledMods}>
           <div className="mods-column-head">
             <div className="section-head section-head-tight mods-column-titlebar">
-              <h2>未启用</h2>
-              <span className="muted small mods-column-count">{disabledIds.length} 个模组</span>
+              <h2>{copy.disabled}</h2>
+              <span className="muted small mods-column-count">{copy.modsInGroup(disabledIds.length)}</span>
             </div>
             <p className="muted small mods-column-hint">
-              双击移到「已启用」列底部；拖动卡片到另一张模组卡片的左侧中部可新建分组，其他位置照常排序。
+              {copy.disabledHelp}
             </p>
           </div>
           <div
@@ -2134,7 +2580,7 @@ function ModsPage({
             onDrop={(e) => handleDrop(e, 'disabled')}
           >
             {disabledIds.length === 0 && !drag && (
-              <p className="muted mods-column-empty">已安装的模组都已启用。</p>
+              <p className="muted mods-column-empty">{copy.allInstalledEnabled}</p>
             )}
             <ul className="mod-list">
               {renderNodes(disabledLayout, 'disabled')}
@@ -2150,21 +2596,21 @@ function ModsPage({
                   onDragOver={(e) => handleAppendDragOver(e, 'disabled')}
                   onDrop={(e) => handleDrop(e, 'disabled')}
                 >
-                  拖到这里放到「未启用」列底部
+                  {copy.dropDisabledEnd}
                 </li>
               )}
             </ul>
           </div>
         </section>
 
-        <section className={columnClass('enabled')} aria-label="已启用的模组（按加载顺序）">
+        <section className={columnClass('enabled')} aria-label={copy.enabledModsOrdered}>
           <div className="mods-column-head">
             <div className="section-head section-head-tight mods-column-titlebar">
-              <h2>已启用（按加载顺序）</h2>
-              <span className="muted small mods-column-count">{enabledIds.length} 个模组</span>
+              <h2>{copy.enabledOrdered}</h2>
+              <span className="muted small mods-column-count">{copy.modsInGroup(enabledIds.length)}</span>
             </div>
             <p className="muted small mods-column-hint">
-              双击移到「未启用」列底部；拖动卡片到另一张模组卡片的左侧中部可新建分组，其他位置照常排序。
+              {copy.enabledHelp}
             </p>
           </div>
           <div
@@ -2173,7 +2619,7 @@ function ModsPage({
             onDrop={(e) => handleDrop(e, 'enabled')}
           >
             {enabledIds.length === 0 && !drag && (
-              <p className="muted mods-column-empty">还没有启用任何模组。可双击左侧的模组启用。</p>
+              <p className="muted mods-column-empty">{copy.noneEnabled}</p>
             )}
             <ul className="mod-list">
               {renderNodes(layout, 'enabled')}
@@ -2189,7 +2635,7 @@ function ModsPage({
                   onDragOver={(e) => handleAppendDragOver(e, 'enabled')}
                   onDrop={(e) => handleDrop(e, 'enabled')}
                 >
-                  拖到这里放到「已启用」列底部
+                  {copy.dropEnabledEnd}
                 </li>
               )}
             </ul>
@@ -2197,20 +2643,20 @@ function ModsPage({
         </section>
       </div>
 
-      <div className="mods-dock" role="toolbar" aria-label="模组与组合快捷操作">
+      <div className="mods-dock" role="toolbar" aria-label={copy.modsToolbar}>
         <div className="mods-dock-meta">
           <span className="muted small">
-            共 {mods.length} 个模组 · 已启用 {enabledIds.length} 个
+            {copy.modsSummary(mods.length, enabledIds.length)}
           </span>
           {dirty && (
             <span className="mods-dock-dirty" role="status">
-              ● 有未保存的改动
+              {copy.unsavedChanges}
             </span>
           )}
         </div>
         <div className="mods-dock-actions">
           <button type="button" className="btn btn-primary" onClick={onSaveClick}>
-            保存组合
+            {copy.saveCombo}
           </button>
           <div className="mods-dock-menu-wrap" ref={comboMenuRef}>
             <button
@@ -2220,7 +2666,7 @@ function ModsPage({
               aria-expanded={comboMenuOpen}
               onClick={() => setComboMenuOpen((v) => !v)}
             >
-              载入组合 {comboMenuOpen ? '▴' : '▾'}
+              {copy.loadCombo} {comboMenuOpen ? '▴' : '▾'}
             </button>
             {comboMenuPresence.mounted && (
               <div
@@ -2228,7 +2674,7 @@ function ModsPage({
                   comboMenuPresence.closing ? ' is-closing' : ''
                 }`}
                 role="menu"
-                aria-label="载入组合"
+                aria-label={copy.loadCombo}
               >
                 {combos.map((c) => {
                   const isActive = c.id === activeComboId
@@ -2245,10 +2691,10 @@ function ModsPage({
                       }}
                     >
                       <span className="quick-menu-name">
-                        {c.name}
-                        {isActive && <span className="quick-menu-tag">当前</span>}
+                        {c.id === 'local-current' ? copy.localCurrentCombo : c.name}
+                        {isActive && <span className="quick-menu-tag">{copy.current}</span>}
                       </span>
-                      <span className="quick-menu-sub">{c.config.enabled.length} 个 mod</span>
+                      <span className="quick-menu-sub">{copy.modCountShort(c.config.enabled.length)}</span>
                     </button>
                   )
                 })}
@@ -2261,16 +2707,16 @@ function ModsPage({
                     onGoCombos()
                   }}
                 >
-                  <span className="quick-menu-name">管理全部组合 →</span>
+                  <span className="quick-menu-name">{copy.manageAllCombos}</span>
                 </button>
               </div>
             )}
           </div>
           <button type="button" className="btn" onClick={onOpenImport}>
-            导入模组…
+            {copy.importMods}
           </button>
           <button type="button" className="btn" disabled={refreshing} onClick={onRefreshMods}>
-            {refreshing ? '刷新中…' : '刷新列表'}
+            {refreshing ? copy.refreshing : copy.refreshList}
           </button>
         </div>
       </div>
@@ -2327,6 +2773,7 @@ function ModCardControls({
   onMoveDown: () => void
   onToggle: () => void
 }) {
+  const copy = useUiCopy()
   const [phase, setPhase] = useState<DetailsPhase>('closed')
   const controlsRef = useRef<HTMLDivElement>(null)
   const actionsRef = useRef<HTMLDivElement>(null)
@@ -2426,26 +2873,26 @@ function ModCardControls({
           type="button"
           className="btn btn-small"
           disabled={!canMoveUp}
-          aria-label={`上移 ${mod.name}`}
+          aria-label={copy.moveNamedModUp(mod.name)}
           onClick={onMoveUp}
         >
-          ↑ 上移
+          ↑ {copy.moveUp}
         </button>
         <button
           type="button"
           className="btn btn-small"
           disabled={!canMoveDown}
-          aria-label={`下移 ${mod.name}`}
+          aria-label={copy.moveNamedModDown(mod.name)}
           onClick={onMoveDown}
         >
-          ↓ 下移
+          ↓ {copy.moveDown}
         </button>
         <button
           type="button"
           className={`btn btn-small${isEnabled ? ' btn-quiet' : ''}`}
           onClick={onToggle}
         >
-          {isEnabled ? '停用' : '启用'}
+          {isEnabled ? copy.disable : copy.enable}
         </button>
       </div>
     </div>
@@ -2471,13 +2918,22 @@ function ModSettingsSection({
   hideHoverTip: () => void
   onPhaseChange?: (phase: DetailsPhase) => void
 }) {
-  // 无设置项提示已并入上方的说明文本，统一受 2 行截断约束；翻译模组的译文目标在外部单独展示。
-  // 没有设置项时也保留同尺寸的设置按钮，显示「无设置项」，使各卡片中上移、下移、启停按钮落在同一位置。
+  const copy = useUiCopy()
+  // 没有设置项时保留同尺寸按钮「无设置项」，使上移、下移、启停按钮对齐。
+  // settingsNote 只挂在这个按钮上，不写进简介。禁用按钮收不到悬停，所以包一层。
   if (mod.settings.length === 0) {
     return (
-      <button type="button" className="mod-settings-empty" disabled>
-        无设置项
-      </button>
+      <span
+        className="mod-settings-empty-slot"
+        onMouseEnter={
+          mod.settingsNote ? (e) => showHoverTip(e, mod.settingsNote ?? '') : undefined
+        }
+        onMouseLeave={mod.settingsNote ? scheduleHideHoverTip : undefined}
+      >
+        <button type="button" className="mod-settings-empty" disabled>
+          {copy.noSettings}
+        </button>
+      </span>
     )
   }
 
@@ -2493,13 +2949,13 @@ function ModSettingsSection({
       onPhaseChange={onPhaseChange}
       summary={
         <>
-          设置
+          {copy.settings}
           {modifiedCount > 0 && (
             <span
               className="mod-settings-dot"
               role="img"
-              aria-label={`已修改 ${modifiedCount} 项`}
-              title={`已修改 ${modifiedCount} 项`}
+              aria-label={copy.modifiedCount(modifiedCount)}
+              title={copy.modifiedCount(modifiedCount)}
             />
           )}
         </>
@@ -2524,7 +2980,7 @@ function ModSettingsSection({
               setting={setting}
               value={value}
               modified={modified}
-              enabled={enabled}
+              enabled={enabled && !setting.readOnly}
               showHoverTip={showHoverTip}
               scheduleHideHoverTip={scheduleHideHoverTip}
               hideHoverTip={hideHoverTip}
@@ -2535,16 +2991,15 @@ function ModSettingsSection({
       </div>
       {mod.translations && mod.translations.length > 0 && (
         <div className="settings-translation small">
-          <strong>译文来源</strong>
+          <strong>{copy.translationSource}</strong>
           {mod.translations.map((t) => (
             <div key={`${t.folderName}-${t.packageId ?? t.modName}`} className="translation-source-item">
               <span>
                 {t.modName}
-                {t.author ? `（${t.author}）` : ''} · 文件夹 <code>{t.folderName}</code> · 语言{' '}
-                <code>{t.language}</code>
+                {copy.translationMeta(t.author, t.folderName, t.language)}
               </span>
               <span className="translation-files">
-                <code>{t.files.join('、')}</code>
+                <code>{t.files.join(copy.filesJoiner)}</code>
               </span>
             </div>
           ))}
@@ -2552,7 +3007,7 @@ function ModSettingsSection({
       )}
       {mod.settingsSource && (
         <p className="settings-source muted small">
-          读取自：<code>{mod.settingsSource}</code>
+          {copy.readFrom}<code>{mod.settingsSource}</code>
         </p>
       )}
     </AnimatedDetails>
@@ -2580,6 +3035,7 @@ function SettingControl({
   hideHoverTip: () => void
   onChange: (key: string, value: string) => void
 }) {
+  const copy = useUiCopy()
   const kind = setting.kind ?? 'select'
   const modifiedTag = usePresence(modified, MOTION.dur4)
   const detailId = useId()
@@ -2587,7 +3043,7 @@ function SettingControl({
   // 同时保留 sr-only 文本供读屏通过 aria-describedby 读取。
   const detailText = [
     setting.description,
-    !enabled ? (setting.disabledHint ?? '当前条件下此项不生效') : null,
+    !enabled ? (setting.disabledHint ?? copy.settingInactive) : null,
   ]
     .filter(Boolean)
     .join('\n')
@@ -2611,13 +3067,13 @@ function SettingControl({
       {setting.translation && (
         <span
           className="tag-translated"
-          title={`译文来源：${setting.translation.modName}（文件夹 ${setting.translation.folderName}）· ${setting.translation.files.join('、')}`}
+          title={copy.translationSourceDetail(setting.translation.modName, setting.translation.folderName, setting.translation.files.join(copy.filesJoiner))}
         >
-          译自 {setting.translation.modName}
+          {copy.translatedFrom(setting.translation.modName)}
         </span>
       )}
       {modifiedTag.mounted && (
-        <span className={`tag-modified${modifiedTag.closing ? ' is-closing' : ''}`}>已修改</span>
+        <span className={`tag-modified${modifiedTag.closing ? ' is-closing' : ''}`}>{copy.modified}</span>
       )}
     </span>
   )
@@ -2661,7 +3117,7 @@ function SettingControl({
           <button
             type="button"
             className="num-stepper-btn"
-            aria-label={`减小 ${setting.label}`}
+            aria-label={copy.decrease(setting.label)}
             disabled={!canDecrease}
             onClick={() => nudge(-1)}
           >
@@ -2688,7 +3144,7 @@ function SettingControl({
           <button
             type="button"
             className="num-stepper-btn"
-            aria-label={`增大 ${setting.label}`}
+            aria-label={copy.increase(setting.label)}
             disabled={!canIncrease}
             onClick={() => nudge(1)}
           >
@@ -2771,6 +3227,7 @@ function LaunchPage({
   dirty,
   mods,
   modById,
+  imageMode,
   onOpenPath,
   onGoCombos,
   onSaveClick,
@@ -2782,11 +3239,13 @@ function LaunchPage({
   dirty: boolean
   mods: ModInfo[]
   modById: Record<string, ModInfo>
+  imageMode: ModImageMode
   onOpenPath: () => void
   onGoCombos: () => void
   onSaveClick: () => void
   onVoiceClick: () => void
 }) {
+  const copy = useUiCopy()
   const enabledCount = config.enabled.length
   let modifiedSettingCount = 0
   for (const mod of mods) {
@@ -2799,53 +3258,68 @@ function LaunchPage({
   return (
     <div className="stack">
       <section className="panel launch-panel">
-        <div className="eyebrow">当前组合</div>
+        <div className="eyebrow">{copy.currentCombo}</div>
         <div className="launch-title-row">
-          <h2 className="launch-title">{activeCombo ? activeCombo.name : '未保存的自定义配置'}</h2>
+          <h2 className="launch-title">{activeCombo ? (activeCombo.id === 'local-current' ? copy.localCurrentCombo : activeCombo.name) : copy.unsavedCustomConfig}</h2>
           <span className={`pill ${dirty ? 'pill-warn' : 'pill-ok'}`}>
-            {dirty ? '● 有未保存的改动' : '✓ 已保存'}
+            {dirty ? copy.unsavedChanges : copy.saved}
           </span>
         </div>
         <p className="muted">
           {dirty
-            ? '当前启用了、排序或设置了哪些 mod，和上次保存的组合不一致。保存后以后才能一键切回。'
-            : activeCombo?.note ?? '当前启用项、顺序与设置尚未保存为组合。'}
+            ? copy.launchDirtyHint
+            : activeCombo?.id === 'local-current'
+              ? (/\d/.test(install.version) ? copy.gameVersionNote(install.version) : copy.readFromCurrentConfig)
+              : activeCombo?.note ?? copy.launchUnsavedHint}
         </p>
         <div className="current-mods">
-          <span className="muted small">已启用（按加载顺序）：</span>
-          {config.enabled.map((id) => (
+          <span className="muted small">{copy.enabledByLoadOrder}</span>
+          {config.enabled.slice(0, ENABLED_CHIP_LIMIT).map((id) => (
             <span className="chip-static" key={id}>
-              <ModIcon modId={id} name={modById[id]?.name ?? id} size={16} />
+              <ModIcon
+                modId={id}
+                name={modById[id]?.name ?? id}
+                size={16}
+                src={displayModImageUrl(modById[id], imageMode)}
+              />
               {modById[id]?.name ?? id}
             </span>
           ))}
+          {config.enabled.length > ENABLED_CHIP_LIMIT && (
+            <span
+              className="chip-static chip-more"
+              title={copy.remainingMods(config.enabled.length - ENABLED_CHIP_LIMIT)}
+            >
+              +{config.enabled.length - ENABLED_CHIP_LIMIT}
+            </span>
+          )}
         </div>
         <p className="muted small">
-          共启用 {enabledCount} 个 mod，修改了 {modifiedSettingCount} 项 mod 设置。左下角「启动游戏」会按这套配置启动 RimWorld。
+          {copy.launchSummary(enabledCount, modifiedSettingCount)}
         </p>
         <div className="launch-actions">
           <button type="button" className="btn btn-primary" onClick={onSaveClick}>
-            保存当前为组合
+            {copy.saveCurrentCombo}
           </button>
           <button type="button" className="btn btn-voice" onClick={onVoiceClick}>
-            <span aria-hidden>🎙</span> 语音切换组合
+            <span aria-hidden>🎙</span> {copy.voiceSwitchCombo}
           </button>
           <button type="button" className="btn" onClick={onGoCombos}>
-            管理全部组合
+            {copy.manageCombos}
           </button>
         </div>
         <div className="launch-path-row">
-          <span className="muted small">启动路径：</span>
+          <span className="muted small">{copy.launchPath}</span>
           <span className="launch-path-text">
             <PlatformBadge platform={install.platform} /> {install.path}
           </span>
           <button type="button" className="link-btn" onClick={onOpenPath}>
-            更改启动路径
+            {copy.changeLaunchPath}
           </button>
         </div>
       </section>
       <p className="muted small">
-        启动路径只是一个配置文件：全局只使用当前这一条路径启动，通常不需要改动。
+        {copy.launchPathHint}
       </p>
     </div>
   )
@@ -2884,6 +3358,7 @@ function PathDialog({
   onLeaveLocalGame: () => void
   onCancel: () => void
 }) {
+  const copy = useUiCopy()
   const [selectedId, setSelectedId] = useState(currentId)
   const [manualPath, setManualPath] = useState('')
   const [error, setError] = useState('')
@@ -2900,7 +3375,7 @@ function PathDialog({
     if (manualUsed) {
       const normalized = trimmedManual.replace(/[\\/]+$/g, '')
       if (!/[\\/]RimWorld$/i.test(normalized)) {
-        setError('请填写 RimWorld 文件夹的完整路径，路径必须以 RimWorld 结尾（例如 D:\\SteamLibrary\\steamapps\\common\\RimWorld）。')
+        setError(copy.pathMustEndWithRimWorld)
         return
       }
       const existing = installs.find((i) => i.path.replace(/[\\/]+$/g, '').toLowerCase() === normalized.toLowerCase())
@@ -2913,7 +3388,7 @@ function PathDialog({
           id: `install-manual-${Date.now()}`,
           platform: 'manual',
           path: normalized,
-          version: '手动设置（待扫描确认）',
+          version: copy.manualPendingScan,
         },
         true,
       )
@@ -2921,7 +3396,7 @@ function PathDialog({
     }
     const chosen = installs.find((i) => i.id === effectiveSelectedId)
     if (!chosen) {
-      setError('请选择一条已发现的安装路径，或手动填写 RimWorld 文件夹路径。')
+      setError(copy.pickInstallOrManual)
       return
     }
     if (chosen.id === currentId) {
@@ -2934,13 +3409,12 @@ function PathDialog({
   return (
     <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="presentation">
       <div className="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="path-title">
-        <h2 id="path-title">更改启动路径</h2>
+        <h2 id="path-title">{copy.changeLaunchPath}</h2>
         <p className="muted">
-          启动路径只是一条配置记录，全局只使用一条。已找到 {installs.length} 个环世界安装（自动扫描
-          Steam、GOG 等平台，或手动添加）；选择其中一条，或在下面手动设置。删除只移除本工具里的路径记录，不会删除磁盘上的游戏文件。
+          {copy.pathDialogIntro(installs.length)}
         </p>
 
-        <div className="path-options" role="radiogroup" aria-label="已发现的环世界安装">
+        <div className="path-options" role="radiogroup" aria-label={copy.discoveredInstalls}>
           {installs.map((ins) => {
             const checked = !manualUsed && ins.id === effectiveSelectedId
             return (
@@ -2958,7 +3432,7 @@ function PathDialog({
                   <span className="path-option-head">
                     <PlatformBadge platform={ins.platform} />
                     <span className="muted small">{ins.version}</span>
-                    {ins.id === currentId && <span className="pill pill-ok">当前</span>}
+                    {ins.id === currentId && <span className="pill pill-ok">{copy.current}</span>}
                   </span>
                   <span className="install-path">{ins.path}</span>
                 </span>
@@ -2968,17 +3442,17 @@ function PathDialog({
                   disabled={installs.length <= 1}
                   title={
                     installs.length <= 1
-                      ? '至少保留一条启动路径'
-                      : `删除这条路径记录（不会删除磁盘上的游戏文件）`
+                      ? copy.keepOnePath
+                      : copy.deletePathRecord
                   }
-                  aria-label={`删除 ${PLATFORM_LABEL[ins.platform]} 路径 ${ins.path}`}
+                  aria-label={copy.deletePlatformPath(PLATFORM_LABEL[ins.platform], ins.path)}
                   onClick={(e) => {
                     e.preventDefault()
                     e.stopPropagation()
                     onDelete(ins.id)
                   }}
                 >
-                  删除
+                  {copy.delete}
                 </button>
               </label>
             )
@@ -2995,66 +3469,68 @@ function PathDialog({
         )}
 
         <div className="manual-path-block">
-          <div className="manual-path-title">手动设置路径</div>
+          <div className="manual-path-title">{copy.manualPath}</div>
           <p className="muted small">
-            找不到自动扫描的结果时，可以直接填写 RimWorld 游戏文件夹（即包含
-            <code>RimWorldWin64.exe</code> 的 <strong>RimWorld</strong> 文件夹）的完整路径。
+            {copy.pathManualFindBefore}{' '}
+            <code>RimWorldWin64.exe</code> {copy.pathManualFindMid} <strong>RimWorld</strong> {copy.pathManualFindEnd}
           </p>
           <AnimatedDetails
             className="path-guide"
-            summary="怎么找到 RimWorld 文件夹？（Steam / GOG / 手动安装）"
+            summary={copy.howToFindRimWorld}
           >
             <ul className="diff-list">
               <li>
-                <strong>Steam</strong>：库 → 右键「RimWorld」→ 管理 → 浏览本地文件；常见位置是
-                <code>…\steamapps\common\RimWorld</code>。
+                <strong>Steam</strong>{copy.pathGuideSteam}{' '}
+                <code>…\steamapps\common\RimWorld</code>.
               </li>
               <li>
-                <strong>GOG</strong>：GOG Galaxy 中右键游戏 → 管理 → 浏览本地文件；常见位置是
-                <code>…\GOG Games\RimWorld</code>。
+                <strong>GOG</strong>{copy.pathGuideGog}{' '}
+                <code>…\GOG Games\RimWorld</code>.
               </li>
               <li>
-                <strong>手动/绿色版</strong>：打开解压或安装的目录，找到名为 <code>RimWorld</code>{' '}
-                的文件夹，确认里面有 <code>RimWorldWin64.exe</code>（或{' '}
-                <code>RimWorldMac.app</code> / <code>RimWorldWin64</code> 可执行文件）。
+                <strong>{copy.pathGuideManualLabel}</strong>{copy.pathGuideManualBefore} <code>RimWorld</code>{' '}
+                {copy.pathGuideManualMid} <code>RimWorldWin64.exe</code>
+                {copy.parenOpen}
+                {copy.pathGuideManualOr}{' '}
+                <code>RimWorldMac.app</code> / <code>RimWorldWin64</code> {copy.pathGuideManualEnd}
               </li>
             </ul>
           </AnimatedDetails>
           <label className="field">
-            <span>RimWorld 文件夹路径</span>
+            <span>{copy.rimworldFolderPath}</span>
             <input
               value={manualPath}
               onChange={(e) => {
                 setManualPath(e.target.value)
                 setError('')
               }}
-              placeholder="例如：D:\SteamLibrary\steamapps\common\RimWorld"
+              placeholder={copy.pathExample}
               spellCheck={false}
             />
           </label>
           <p className="muted small">
-            填写后会优先使用这条手动路径；清空则改用上方选中的自动扫描结果。
+            {copy.manualPathHint}
           </p>
         </div>
 
         <div className="manual-path-block">
-          <div className="manual-path-title">本机 {MODS_CONFIG_FILE_NAME}（真实读取与写回）</div>
+          <div className="manual-path-title">{copy.localModsConfig(MODS_CONFIG_FILE_NAME)}</div>
           <p className="muted small">
-            选择 RimWorld 的用户配置文件夹（Windows 通常为{' '}
+            {copy.localConfigHelpBefore}{' '}
             <code>%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios</code>
-            ，里面应有 <code>{MODS_CONFIG_FILE_NAME}</code>）。连接后，切换或保存组合会把启用列表与加载顺序写回该文件；模组设置与尚未读取到元数据的创意工坊模组只在本应用中管理。不连接时仍使用演示数据，不受影响。
+            {copy.localConfigHelpMid} <code>Config</code> {copy.localConfigHelpEnd}
           </p>
           {localGameName ? (
             <p className="scan-info" role="status">
-              已连接本机目录：<strong>{localGameName}</strong>
-              {localGameVersion ? `（游戏版本 ${localGameVersion}）` : ''} · 切换 / 保存组合时写回{' '}
+              {copy.connectedLocal}<strong>{localGameName}</strong>
+              {localGameVersion ? copy.gameVersionParen(localGameVersion) : ''} · 
               {MODS_CONFIG_FILE_NAME}
             </p>
           ) : localGameSupported ? (
-            <p className="muted small">当前浏览器支持文件系统访问，可连接本机目录。</p>
+            <p className="muted small">{copy.fsAccessOk}</p>
           ) : (
             <p className="muted small">
-              当前浏览器不支持文件系统访问（需要 Chromium / Edge），此功能不可用；演示模式不受影响。
+              {copy.fsAccessMissing}
             </p>
           )}
           <div className="modal-actions">
@@ -3065,14 +3541,14 @@ function PathDialog({
               onClick={onPickLocalGame}
             >
               {localGameBusy
-                ? '读取中…'
+                ? copy.reading
                 : localGameName
-                  ? '重新选择本机配置目录…'
-                  : '选择本机 RimWorld 配置目录…'}
+                  ? copy.reselectConfigDir
+                  : copy.pickConfigDir}
             </button>
             {localGameName && (
               <button type="button" className="btn btn-quiet" onClick={onLeaveLocalGame}>
-                断开并返回演示数据
+                {copy.disconnectDemo}
               </button>
             )}
           </div>
@@ -3082,10 +3558,10 @@ function PathDialog({
 
         <div className="modal-actions">
           <button type="button" className="btn btn-primary" onClick={confirm}>
-            应用
+            {copy.apply}
           </button>
           <button type="button" className="btn" onClick={onCancel}>
-            取消
+            {copy.cancel}
           </button>
           <button
             type="button"
@@ -3093,7 +3569,7 @@ function PathDialog({
             onClick={onRescan}
             disabled={scanning}
           >
-            {scanning ? '扫描中…' : '重新扫描'}
+            {scanning ? copy.scanning : copy.rescan}
           </button>
         </div>
       </div>
@@ -3107,6 +3583,8 @@ function SettingsPage({
   onLanguageChange,
   developerMode,
   onDeveloperModeChange,
+  imageMode,
+  onImageModeChange,
   onOpenPath,
 }: {
   install: Install
@@ -3114,77 +3592,95 @@ function SettingsPage({
   onLanguageChange: (language: string) => void
   developerMode: boolean
   onDeveloperModeChange: (enabled: boolean) => void
+  imageMode: ModImageMode
+  onImageModeChange: (mode: ModImageMode) => void
   onOpenPath: () => void
 }) {
+  const copy = useUiCopy()
   const [minimizeOnClose, setMinimizeOnClose] = useState(true)
   const [checkUpdates, setCheckUpdates] = useState(true)
   return (
     <div className="stack">
       <section className="panel">
-        <h2>客户端设置</h2>
+        <h2>{copy.clientSettings}</h2>
         <p className="muted">
-          原型中的设置项通常只保存在当前页面状态里，刷新后恢复默认；开发者模式例外，会保存在本浏览器。
+          {copy.settingsPrototypeHint}
         </p>
         <div className="settings-list">
           <div className="settings-row">
             <span>
-              <strong>启动路径</strong>
+              <strong>{copy.launchPathLabel}</strong>
               <span className="muted small settings-desc">
-                全局只使用这一条路径启动环世界（
+                {copy.launchPathSettingsHint}
+                {copy.parenOpen}
                 <span className="settings-platform">
                   <PlatformIcon platform={install.platform} size={12} />
                   {install.platform === 'manual'
-                    ? '手动设置'
-                    : `${PLATFORM_LABEL[install.platform]} 自动发现`}
+                    ? copy.manualSet
+                    : `${PLATFORM_LABEL[install.platform]} ${copy.autoDiscover}`}
                 </span>
-                ）。一般不需要改动。
+                {copy.launchPathUsuallyUnchanged}
               </span>
               <span className="install-path settings-path">{install.path}</span>
             </span>
             <button type="button" className="btn btn-small" onClick={onOpenPath}>
-              更改启动路径
+              {copy.changeLaunchPath}
             </button>
           </div>
           <div className="settings-row">
             <span>
-              <strong>界面语言</strong>
+              <strong>{copy.uiLanguage}</strong>
               <span className="muted small settings-desc">
-                显示界面的语言；当模组或翻译模组包含多个语言目录时，也按这里的设置挑选对应语言的设置文案与译文。
+                {copy.uiLanguageHint}
               </span>
             </span>
             <AnimatedSelect
               value={language}
               options={['简体中文', 'English']}
-              ariaLabel="界面语言"
+              ariaLabel={copy.uiLanguage}
               onChange={onLanguageChange}
             />
           </div>
           <label className="settings-row">
             <span>
-              <strong>关闭窗口时最小化到托盘</strong>
-              <span className="muted small settings-desc">客户端运行时可用；原型仅展示设置项。</span>
+              <strong>{copy.minimizeToTray}</strong>
+              <span className="muted small settings-desc">{copy.minimizeToTrayHint}</span>
             </span>
             <CheckToggle checked={minimizeOnClose} onChange={setMinimizeOnClose} />
           </label>
           <label className="settings-row">
             <span>
-              <strong>自动检查更新</strong>
-              <span className="muted small settings-desc">启动客户端时检查新版本。</span>
+              <strong>{copy.autoCheckUpdates}</strong>
+              <span className="muted small settings-desc">{copy.autoCheckUpdatesHint}</span>
             </span>
             <CheckToggle checked={checkUpdates} onChange={setCheckUpdates} />
           </label>
+          <div className="settings-row">
+            <span>
+              <strong>{copy.modImages}</strong>
+              <span className="muted small settings-desc">
+                {copy.modImagesHint}
+              </span>
+            </span>
+            <AnimatedSelect
+              value={imageModeLabel(imageMode, language)}
+              options={[copy.imageModeIcon, copy.imageModeFill, copy.imageModePreview]}
+              ariaLabel={copy.modImages}
+              onChange={(label) => onImageModeChange(imageModeFromLabel(label))}
+            />
+          </div>
           <label className="settings-row">
             <span>
-              <strong>开发者模式</strong>
+              <strong>{copy.developerMode}</strong>
               <span className="muted small settings-desc">
-                启用后侧栏显示「开发者」分组，可使用「模组管理」工作台；关闭后隐藏该分组。此设置保存在本浏览器。
+                {copy.developerModeHint}
               </span>
             </span>
             <CheckToggle checked={developerMode} onChange={onDeveloperModeChange} />
           </label>
         </div>
       </section>
-      <p className="muted small">mod 的启用、排序和 mod 设置请在「Mod」页查看与修改；它们会随组合一起保存。</p>
+      <p className="muted small">{copy.settingsFooter}</p>
     </div>
   )
 }

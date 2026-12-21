@@ -11,6 +11,7 @@
     "export:config": "node tools/export-rimworld-config.mjs"
   },
   "dependencies": {
+    "dds-ktx-parser": "^2.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

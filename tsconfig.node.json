@@ -19,5 +19,11 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts"]
+  "include": [
+    "vite.config.ts",
+    "tools/export-rimworld-config.d.mts",
+    "tools/comboStore.d.mts",
+    "tools/programData.d.mts",
+    "tools/programSettings.d.mts"
+  ]
 }

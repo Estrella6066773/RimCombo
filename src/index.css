@@ -225,6 +225,7 @@ html,
 body,
 #root {
   margin: 0;
+  height: 100%;
   min-height: 100%;
 }
 
@@ -234,6 +235,8 @@ body {
   color: var(--ink);
   font-size: 15px;
   line-height: 1.55;
+  /* 窗口就是画布：外层不滚动，滚动交给主区或 Mod 列。客户端拉窗口也走这套。 */
+  overflow: hidden;
 }
 
 h1,
@@ -666,12 +669,19 @@ button {
   box-shadow: none;
 }
 
-/* ---------- 布局 ---------- */
+/* ---------- 布局 ----------
+   拉伸策略（网页与后续客户端共用，细部响应以后再精修）：
+   1. 窗口拉大或缩小，页面铺满窗口，不按固定画布留边。
+   2. 侧栏宽度固定，贴在左侧；主区吃掉剩下的宽和高。
+   3. 主区里的面板、双列和卡片网格跟着主区变宽。
+   4. 窗口窄到 860px 以下时，侧栏改到顶部，页面改回整页滚动。 */
 
 .app {
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
 }
 
 .sidebar {
@@ -682,7 +692,7 @@ button {
   padding: 20px 14px 16px;
   position: sticky;
   top: 0;
-  height: 100vh;
+  height: 100%;
   overflow: visible;
   border-right: 2px solid #070b0e;
   box-shadow: inset -1px 0 0 rgba(150, 178, 196, 0.08);
@@ -1000,13 +1010,16 @@ button {
 
 .main {
   min-width: 0;
+  min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
+  overflow: auto;
 }
 
 /* Mod 页：固定主区高度，让两列各自滚动、底部悬浮窗始终跟随镜头。 */
 .main-mods {
-  height: 100vh;
+  height: 100%;
   overflow: hidden;
 }
 
@@ -1115,7 +1128,6 @@ button {
 
 .content {
   padding: 20px 28px 40px;
-  max-width: 1080px;
   width: 100%;
   animation: page-enter var(--dur-4) var(--ease-emphasized);
 }
@@ -1343,13 +1355,31 @@ button {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
+/* 组合卡片一行最多三张；列宽随容器拉伸，窄屏再降到两列或一列。
+   卡片高度固定，不跟窗口剩余高度走，也不跟图标行数变高。 */
+.combo-saved {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .combo-grid {
+  --combo-card-height: 360px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, max(240px, calc((100% - 28px) / 3))), 1fr)
+  );
+  grid-auto-rows: var(--combo-card-height);
+  align-items: stretch;
   gap: 14px;
 }
 
 .combo-card {
+  height: var(--combo-card-height);
+  min-height: var(--combo-card-height);
+  max-height: var(--combo-card-height);
+  overflow: hidden;
   padding: 13px;
   display: flex;
   flex-direction: column;
@@ -1417,7 +1447,30 @@ button {
 .combo-mod-icons {
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start;
   gap: 5px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.combo-mod-icons-more,
+.chip-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+}
+
+.combo-mod-icons-more {
+  min-width: 32px;
+  height: 32px;
 }
 
 /* ---------- 模组与平台图标 ---------- */
@@ -1440,9 +1493,9 @@ button {
   display: block;
 }
 
-.mod-icon-fallback {
-  background: #6b7280;
-  font-weight: 700;
+.mod-icon-empty {
+  background: transparent;
+  box-shadow: none;
 }
 
 .mod-icon-custom {
@@ -1453,7 +1506,12 @@ button {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+}
+
+/* 预览图按标准封面 16:9 显示，避免被正方形图标框裁切。 */
+.mod-icon-preview {
+  border-radius: 4px;
 }
 
 .chip-static .mod-icon {
@@ -1467,6 +1525,7 @@ button {
 }
 
 .combo-card .btn {
+  flex: 0 0 auto;
   margin-top: auto;
   align-self: flex-start;
 }
@@ -1594,7 +1653,7 @@ button {
 
 .mods-dock {
   position: fixed;
-  left: calc(236px + min(1080px, 100vw - 236px) / 2);
+  left: calc(236px + (100vw - 236px) / 2);
   bottom: 16px;
   transform: translateX(-50%);
   z-index: 30;
@@ -1661,7 +1720,9 @@ button {
   isolation: isolate;
   display: flex;
   gap: 6px;
-  align-items: flex-start;
+  align-items: stretch;
+  /* 卡片外框贴合标准 Preview.png（640×360）。设置展开后取消固定比例，让详情把卡片撑高。 */
+  aspect-ratio: 640 / 360;
   padding: 12px 10px;
   margin: 0 -10px;
   border-radius: var(--radius-sm);
@@ -1672,10 +1733,40 @@ button {
     opacity var(--dur-2) var(--ease-standard);
 }
 
+.mod-row:has(.mod-controls.is-settings-stacked) {
+  aspect-ratio: auto;
+}
+
+/* 预览图铺在卡片底层，半透明以免压住名称和简介。序号和正文保持在它上面。
+   卡片已是 16:9，contain 能完整显示标准封面；非标准尺寸只留边，不裁切。 */
+.mod-row-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  opacity: 0.28;
+  border-radius: inherit;
+  pointer-events: none;
+  user-select: none;
+}
+
+.mod-row > .mod-order,
+.mod-row > .mod-body {
+  position: relative;
+  z-index: 1;
+}
+
 /* 正文列：图标、标题、版本+作者、简介与控件行共用同一条左对齐线。 */
 .mod-body {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
 
 .mod-row.is-dragging {
@@ -1912,6 +2003,10 @@ button {
   background: #22313b;
 }
 
+.mod-row:hover .mod-row-preview {
+  opacity: 0.3;
+}
+
 .mod-row-off {
   opacity: 0.78;
 }
@@ -1927,8 +2022,8 @@ button {
   flex: 0 0 22px;
   width: 22px;
   height: 18px;
-  /* 与头部图标中心垂直对齐（头部高 45px、图标居中）。 */
-  margin-top: 14px;
+  /* 与头部图标中心垂直对齐（标准图标 64px、图标居中）。 */
+  margin-top: 23px;
   padding-right: 2px;
   display: flex;
   align-items: center;
@@ -2084,9 +2179,19 @@ button {
 }
 
 .mod-settings,
-.mod-settings-empty {
+.mod-settings-empty,
+.mod-settings-empty-slot {
   flex: 0 0 var(--mod-settings-w);
   min-width: 0;
+}
+
+.mod-settings-empty-slot {
+  display: flex;
+}
+
+.mod-settings-empty-slot .mod-settings-empty {
+  flex: 1 1 auto;
+  width: 100%;
 }
 
 .mod-settings {
@@ -2186,9 +2291,8 @@ button {
   padding: 8px 0 4px;
 }
 
+/* 展开后的设置详情随卡片增高，滚轮交给模组列，不在详情里单独滚动。 */
 .mod-settings .settings-grid {
-  max-height: 340px;
-  overflow-y: auto;
   padding-right: 4px;
 }
 
@@ -4153,9 +4257,8 @@ button {
 
 /* ---------- 开发者分组：按模组管理的模组管理工作台 ---------- */
 
-/* 模组管理页给三栏 / 左右分栏留出更多宽度，减少左右内边距。 */
+/* 模组管理页跟着主区拉宽，只减少左右内边距。 */
 .content-dev {
-  max-width: 1320px;
   padding: 18px 20px 36px;
 }
 
@@ -5622,8 +5725,24 @@ button {
 }
 
 @media (max-width: 860px) {
+  html,
+  body,
+  #root {
+    height: auto;
+  }
+
+  body {
+    overflow: auto;
+  }
+
   .app {
     grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .main {
+    height: auto;
+    overflow: visible;
   }
 
   .main-mods {
