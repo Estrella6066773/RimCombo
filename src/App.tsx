@@ -75,6 +75,7 @@ import {
   type LocalWorkspace,
 } from './localWorkspace'
 import { parseModFolders } from './modReader'
+import { reorderModInConfig, toggleModInConfig, type VoiceCommand } from './logic'
 import {
   documentTitle,
   imageModeFromLabel,
@@ -541,17 +542,13 @@ function AppShell({
     setFeedback(null)
   }
 
-  function toggleMod(modId: string) {
+  /** 启用或停用模组（GUI 与语音共用）：改当前配置、标记未保存，并同步「未启用」列。 */
+  function setModEnabled(modId: string, enable: boolean) {
     const wasEnabled = config.enabled.includes(modId)
-    updateCurrentConfig((c) => {
-      const layout = layoutOfConfig(c)
-      const next = wasEnabled
-        ? removeModFromLayout(layout, modId)
-        : appendModToLayout(layout, modId)
-      return configWithLayout(c, next)
-    })
+    if (wasEnabled === enable) return
+    updateCurrentConfig((c) => toggleModInConfig(c, modId, enable) ?? c)
     // 双击或点按钮移到另一列时，放到该列底部；另一列已有分组保留，空组自动移除。
-    if (wasEnabled) {
+    if (!enable) {
       setDisabledLayout((prev) => {
         const base = normalizeDisabledLayout(
           prev,
@@ -565,6 +562,10 @@ function AppShell({
         normalizeDisabledLayout(prev, [...config.enabled, modId], mods),
       )
     }
+  }
+
+  function toggleMod(modId: string) {
+    setModEnabled(modId, !config.enabled.includes(modId))
   }
 
   /** 在分组树内把某个节点（模组或分组）与同级相邻节点交换位置。 */
@@ -1254,12 +1255,45 @@ function AppShell({
     }
   }
 
-  function handleVoiceConfirm(combo: Combo) {
-    if (dirty) {
-      setModal({ type: 'dirty', combo, via: 'voice' })
-    } else {
-      void applySwitch(combo)
+  /**
+   * 语音指令确认后执行：切换组合走未保存检查与 applySwitch；保存组合新建命名组合；
+   * 启用 / 停用与调整启用序号只修改当前配置并标记为未保存，不自动保存为组合。
+   */
+  function handleVoiceConfirm(command: VoiceCommand) {
+    if (command.intent === 'switch-combo') {
+      if (dirty) {
+        setModal({ type: 'dirty', combo: command.combo, via: 'voice' })
+      } else {
+        void applySwitch(command.combo)
+      }
+      return
     }
+    if (command.intent === 'save-combo') {
+      setVoiceOpen(false)
+      void handleSaveCombo(command.name)
+      return
+    }
+    if (command.intent === 'enable-mod' || command.intent === 'disable-mod') {
+      const enable = command.intent === 'enable-mod'
+      if (config.enabled.includes(command.mod.id) === enable) return
+      setModEnabled(command.mod.id, enable)
+      setVoiceOpen(false)
+      setFeedback({
+        message: enable
+          ? copy.voiceEnabledMod(command.mod.name)
+          : copy.voiceDisabledMod(command.mod.name),
+        canUndo: false,
+      })
+      return
+    }
+    const next = reorderModInConfig(config, command.mod.id, command.position)
+    if (!next) return
+    updateCurrentConfig(() => next)
+    setVoiceOpen(false)
+    setFeedback({
+      message: copy.voiceReorderedMod(command.mod.name, command.position),
+      canUndo: false,
+    })
   }
 
   function handleDiscardAndContinue() {
@@ -1761,6 +1795,7 @@ function AppShell({
           currentConfig={currentConfig}
           mods={mods}
           dirty={dirty}
+          writeTarget={localGame ? MODS_CONFIG_FILE_NAME : undefined}
           imageMode={imageMode}
           closing={voicePresence.closing}
           onClose={() => setVoiceOpen(false)}

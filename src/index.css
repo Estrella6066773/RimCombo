@@ -624,6 +624,8 @@ button {
 .field input,
 .field textarea,
 .wizard-row input,
+.wizard-field input,
+.wizard-field select,
 .save-preview,
 .install-path,
 .launch-path {
@@ -645,7 +647,9 @@ button {
 .animated-select-trigger:hover:not(:disabled),
 .field input:hover,
 .field textarea:hover,
-.wizard-row input:hover {
+.wizard-row input:hover,
+.wizard-field input:hover,
+.wizard-field select:hover {
   --bevel-face: var(--tone-inset-face-hover);
   --bevel-light: var(--tone-inset-light-hover);
   --bevel-dark: var(--tone-inset-dark-hover);
@@ -3850,6 +3854,65 @@ button {
   padding: 6px 8px;
   color: var(--ink);
   font-size: 13.5px;
+}
+
+.wizard-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.wizard-builder-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.3px;
+}
+
+.wizard-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.wizard-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wizard-field-narrow {
+  max-width: 110px;
+}
+
+.wizard-field-type {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.2px;
+}
+
+.wizard-field input,
+.wizard-field select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.wizard-preview {
+  font-size: 13px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.voice-position-line {
+  font-size: 14px;
+  color: var(--ink);
 }
 
 .chip-row {

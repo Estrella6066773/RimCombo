@@ -121,6 +121,33 @@ export function insertModRelative(
   return result.found ? result.nodes : layout
 }
 
+/**
+ * 把模组移动到启用序号对应的目标下标（0 起始的平铺顺序）。
+ * 只改这一项在列表里的位置，保留分组布局：必要时把模组插入到目标位置相邻模组所在的分组层级，
+ * 让平铺后的启用顺序与目标一致。位置不变、越界（按边界夹取）或找不到模组时返回原布局。
+ */
+export function moveModToOrderIndex(
+  layout: ModLayoutNode[],
+  modId: string,
+  targetIndex: number,
+): ModLayoutNode[] {
+  const flat = flattenLayout(layout)
+  const currentIndex = flat.indexOf(modId)
+  if (currentIndex < 0) return layout
+  const clamped = Math.max(0, Math.min(targetIndex, flat.length - 1))
+  if (clamped === currentIndex) return layout
+  const without = removeModFromLayout(layout, modId)
+  const rest = flattenLayout(without)
+  if (rest.length === 0) return layoutFromEnabled([modId])
+  const leaf: ModLayoutNode = { kind: 'mod', id: modId }
+  if (clamped >= rest.length) {
+    const anchor = rest[rest.length - 1]
+    return insertRelative(without, leaf, modNodeKey(anchor), 'after').nodes
+  }
+  const anchor = rest[clamped]
+  return insertRelative(without, leaf, modNodeKey(anchor), 'before').nodes
+}
+
 /** 把节点上移或下移到同级相邻位置；到边界或找不到时返回原数组。 */
 export function moveNodeByDelta(
   layout: ModLayoutNode[],
