@@ -237,7 +237,7 @@ export function makePlaceholderMod(
     id,
     name: packageId,
     author: copy.unreadAbout,
-    version: copy.unknownVersion,
+    version: copy.unlabeledVersion,
     description: '',
     settings: [],
     settingsNote: copy.enabledWithoutAbout,

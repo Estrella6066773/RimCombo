@@ -221,6 +221,9 @@ const zh = {
   comboStoreSaveFailed: (reason: string) => `写入本机组合库失败：${reason}。当前页面上的组合还在，刷新后可能丢失。`,
   comboStoreLoadFailed: (reason: string) => `读取本机组合库失败：${reason}。`,
   readLocalDirFailed: '读取本机 RimWorld 目录失败，请重试。',
+  openWorkshopPage: '在 Steam 创意工坊中打开',
+  openLocalModFolder: '打开本地模组文件夹',
+  openLocalModFailed: (reason: string) => (reason ? `无法打开本地模组文件夹：${reason}` : '无法打开本地模组文件夹'),
   readLocalConfigFailed: '读取本机 RimWorld 配置失败，仍使用演示数据。',
   loadedGameConfig: (enabled: number, library: number, version: string) =>
     `已读取游戏配置：启用 ${enabled} 个模组，模组库 ${library} 个${version}`,
@@ -635,6 +638,9 @@ const en: typeof zh = {
     `Failed to write the local combination store: ${reason}. Combinations on this page are still here, but they may be lost after refresh.`,
   comboStoreLoadFailed: (reason) => `Failed to read the local combination store: ${reason}.`,
   readLocalDirFailed: 'Failed to read the local RimWorld folder. Try again.',
+  openWorkshopPage: 'Open on Steam Workshop',
+  openLocalModFolder: 'Open local mod folder',
+  openLocalModFailed: (reason) => (reason ? `Could not open the local mod folder: ${reason}` : 'Could not open the local mod folder'),
   readLocalConfigFailed: 'Failed to read the local RimWorld configuration. Demo data is still in use.',
   loadedGameConfig: (enabled, library, version) =>
     `Game configuration loaded: ${enabled} mods enabled, ${library} in the library${version}`,

@@ -8,6 +8,7 @@ import {
   type RawModFolder,
 } from './localModImport'
 import { parseModFolders, type ParseModResult, type ParsedModFolder } from './modReader'
+import { formatModVersion } from './modVersion'
 import { settingToggleLabel } from './uiCopy'
 import { useUiCopy } from './uiLanguage'
 
@@ -151,7 +152,7 @@ export function ModImportDialog({
                       <div className="import-card-title">
                         <strong>{r.mod.name}</strong>
                         <span className="muted small">
-                          {r.mod.author} · v{r.mod.version} · {copy.folderLabel}{r.mod.importedFrom}
+                          {r.mod.author} · {formatModVersion(r.mod.version, uiLanguage)} · {copy.folderLabel}{r.mod.importedFrom}
                         </span>
                       </div>
                       <span

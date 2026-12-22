@@ -192,7 +192,7 @@ function parseModMetaXml(xml) {
     packageId: scalarText(root, 'packageid'),
     author: scalarText(root, 'author'),
     description: descriptionText(root),
-    version: scalarText(root, 'modversion'),
+    version: scalarText(root, 'modversion') || scalarText(root, 'version'),
     supportedVersions: listItems(root, 'supportedversions'),
     dependencies: [...new Set(dependencies)],
     loadAfter: listItems(root, 'loadafter'),
@@ -802,6 +802,7 @@ export function buildConfigPackage(options) {
       chooseMeta(catalog.byPackage.get(key), gameMajorVersion),
       language,
       gameDirs,
+      modsConfig.version,
     )
     if (!meta) {
       warnings.push(`启用模组未找到元数据（不在扫描到的 Data/Mods/创意工坊目录中）：${packageId}`)
@@ -1077,6 +1078,35 @@ function liveModHasIcon(packageId, options = {}) {
  */
 export function findLiveModPreview(packageId, options = {}) {
   return findLiveModImage(packageId, findPreviewInFolder, options)
+}
+
+/**
+ * 按 packageId 查找本机模组文件夹（优先本地 Mods/，其次创意工坊副本与官方目录）。
+ * 只接受 packageId，不接受任意磁盘路径，避免页面借接口打开别的文件夹。
+ */
+export function findLiveModFolder(packageId, options = {}) {
+  const key = String(packageId ?? '').trim().toLowerCase()
+  if (!key) return null
+  const { catalog } = getLiveCatalog(options)
+  const candidates = catalog.byPackage.get(key) ?? []
+  const preferred = [
+    ...candidates.filter((meta) => meta.source === 'local'),
+    ...candidates.filter((meta) => meta.source !== 'local'),
+  ]
+  for (const meta of preferred) {
+    if (meta.folderPath && fs.existsSync(meta.folderPath)) return meta.folderPath
+  }
+  return null
+}
+
+/** 在系统文件管理器中打开模组所在文件夹。 */
+export function openLiveModFolder(packageId, options = {}) {
+  const folderPath = findLiveModFolder(packageId, options)
+  if (!folderPath) throw new Error('未找到该模组的本地文件夹。')
+  const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
+  const child = spawn(command, [folderPath], { detached: true, stdio: 'ignore' })
+  child.unref()
+  return { opened: true, folderPath }
 }
 
 function liveModFromMeta(meta, packageId) {
@@ -1476,7 +1506,7 @@ export function buildLiveGameSnapshot(options = {}) {
 
   for (const [key, candidates] of catalog.byPackage) {
     if (seen.has(key) || activeKeys.has(key)) continue
-    const meta = localizeInstalledModMeta(chooseMeta(candidates, gameMajorVersion), language, gameDirs)
+    const meta = localizeInstalledModMeta(chooseMeta(candidates, gameMajorVersion), language, gameDirs, pkg.game.version)
     if (!meta) continue
     seen.add(key)
     mods.push(

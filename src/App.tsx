@@ -35,6 +35,7 @@ import {
   type ModImageMode,
 } from './liveModIcons'
 import { ModImportDialog, type ImportedModEntry } from './ModImportDialog'
+import { formatModVersion } from './modVersion'
 import { savedRecordsToUiCombos, uiCombosToSavedRecords } from './comboAdapter'
 import { loadSavedComboRecords, saveSavedComboRecords } from './comboPersist'
 import {
@@ -58,6 +59,7 @@ import {
   launchGameViaDevServer,
   listInstallsViaDevServer,
   loadLocalGameFromDevServer,
+  openModFolderViaDevServer,
   writeActiveModsViaDevServer,
   writeModSettingsViaDevServer,
 } from './localGameApi'
@@ -1708,6 +1710,7 @@ function AppShell({
               onRefreshMods={handleRefreshMods}
               onStartSwitch={startSwitchFromGui}
               onGoCombos={() => setPage('combos')}
+              onFeedback={(message) => setFeedback({ message, canUndo: false })}
               imageMode={imageMode}
             />
           )}
@@ -2034,6 +2037,7 @@ function ModsPage({
   onRefreshMods,
   onStartSwitch,
   onGoCombos,
+  onFeedback,
   imageMode,
 }: {
   config: ConfigState
@@ -2067,6 +2071,7 @@ function ModsPage({
   onRefreshMods: () => void
   onStartSwitch: (combo: Combo) => void
   onGoCombos: () => void
+  onFeedback: (message: string) => void
   imageMode: ModImageMode
 }) {
   const copy = useUiCopy()
@@ -2099,6 +2104,10 @@ function ModsPage({
   } | null>(null)
   const hoverTipPresence = usePresenceValue(hoverTip, MOTION.dur2)
   const hoverTipHideTimer = useRef<number | null>(null)
+  /** 悬停后延迟展开：比一般人类反应时间（约 200–300ms）更长，只在有意停留时弹出，避免移动中思考时误触。 */
+  const HOVER_TIP_OPEN_DELAY_MS = 900
+  const hoverTipOpenTimer = useRef<number | null>(null)
+  const hoverTipPendingText = useRef<string | null>(null)
 
   function cancelHoverTipHide() {
     if (hoverTipHideTimer.current !== null) {
@@ -2107,10 +2116,21 @@ function ModsPage({
     }
   }
 
+  function cancelHoverTipOpen() {
+    if (hoverTipOpenTimer.current !== null) {
+      window.clearTimeout(hoverTipOpenTimer.current)
+      hoverTipOpenTimer.current = null
+    }
+    hoverTipPendingText.current = null
+  }
+
   useEffect(() => {
     return () => {
       if (hoverTipHideTimer.current !== null) {
         window.clearTimeout(hoverTipHideTimer.current)
+      }
+      if (hoverTipOpenTimer.current !== null) {
+        window.clearTimeout(hoverTipOpenTimer.current)
       }
     }
   }, [])
@@ -2123,6 +2143,7 @@ function ModsPage({
         return
       }
       cancelHoverTipHide()
+      cancelHoverTipOpen()
       setHoverTip(null)
     }
     window.addEventListener('scroll', clear, true)
@@ -2140,18 +2161,36 @@ function ModsPage({
     // force 用于本就不在卡片内常驻展示的设置项详情，悬停时总是弹出。
     const truncated = el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1
     if ((!truncated && !force) || !text) {
+      cancelHoverTipOpen()
       setHoverTip(null)
       return
     }
-    const rect = el.getBoundingClientRect()
-    const maxWidth = Math.min(360, window.innerWidth - 24)
-    const left = Math.max(12, Math.min(rect.left, window.innerWidth - maxWidth - 12))
-    // 元素在视口下半部时向上弹出，避免浮层超出底部；否则向下弹出。
-    if (rect.top > window.innerHeight * 0.55) {
-      setHoverTip({ text, left, maxWidth, bottom: window.innerHeight - rect.top + 6 })
-    } else {
-      setHoverTip({ text, left, maxWidth, top: rect.bottom + 6 })
+    // 指针仍在同一段文本上移动（例如简介的 mousemove）时，不重置已经开始的停留计时。
+    if (hoverTipOpenTimer.current !== null && hoverTipPendingText.current === text) {
+      return
     }
+    cancelHoverTipOpen()
+    // 切换到另一段文本时先收起旧浮层，避免旧详情在新浮层延迟期间继续停留。
+    setHoverTip(null)
+    hoverTipPendingText.current = text
+    hoverTipOpenTimer.current = window.setTimeout(() => {
+      hoverTipOpenTimer.current = null
+      hoverTipPendingText.current = null
+      // 延迟期间元素可能已滚出视口或被卸载；此时不再弹出。
+      if (!el.isConnected) return
+      const current = el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1
+      if (!current && !force) return
+      const rect = el.getBoundingClientRect()
+      if (rect.width === 0 && rect.height === 0) return
+      const maxWidth = Math.min(360, window.innerWidth - 24)
+      const left = Math.max(12, Math.min(rect.left, window.innerWidth - maxWidth - 12))
+      // 元素在视口下半部时向上弹出，避免浮层超出底部；否则向下弹出。
+      if (rect.top > window.innerHeight * 0.55) {
+        setHoverTip({ text, left, maxWidth, bottom: window.innerHeight - rect.top + 6 })
+      } else {
+        setHoverTip({ text, left, maxWidth, top: rect.bottom + 6 })
+      }
+    }, HOVER_TIP_OPEN_DELAY_MS)
   }
 
   /**
@@ -2172,14 +2211,17 @@ function ModsPage({
 
   /** 离开被截断的文本后稍作延迟再收起，留出让鼠标移入浮层滚动查看长文的时间。 */
   function scheduleHideHoverTip() {
+    // 离开时同时取消尚未到时的展开计时，保证移走后不会延迟弹出。
+    cancelHoverTipOpen()
     cancelHoverTipHide()
     hoverTipHideTimer.current = window.setTimeout(() => {
       hoverTipHideTimer.current = null
       setHoverTip(null)
-    }, 180)
+    }, 680)
   }
 
   function hideHoverTip() {
+    cancelHoverTipOpen()
     cancelHoverTipHide()
     setHoverTip(null)
   }
@@ -2363,6 +2405,25 @@ function ModsPage({
     const descriptionText = mod.description.trim() || copy.noDescription
     const order = isEnabled ? (enabledOrderIndex.get(id) ?? siblingIndex) + 1 : siblingIndex + 1
     const sourceLabelText = modSourceLabel(mod.source, language)
+    // 每种模组的版本格式（含 v 前缀、官方游戏版本、日期、方括号前缀与未标注）统一由 formatModVersion 处理。
+    const versionText = formatModVersion(mod.version, language)
+    const metaText = `${versionText} · ${mod.author}`
+    const workshopUrl =
+      mod.source === 'workshop' && mod.workshopId
+        ? `https://steamcommunity.com/sharedfiles/filedetails/?id=${encodeURIComponent(mod.workshopId)}`
+        : ''
+    const canOpenLocalFolder = mod.source === 'local' && Boolean(mod.packageId)
+
+    function handleOpenLocalFolder() {
+      const packageId = mod.packageId
+      if (!packageId) {
+        onFeedback(copy.openLocalModFailed(''))
+        return
+      }
+      void openModFolderViaDevServer(packageId, language).catch((err: unknown) => {
+        onFeedback(copy.openLocalModFailed((err as Error)?.message ?? copy.unknownError))
+      })
+    }
     return (
       <li
         key={id}
@@ -2398,7 +2459,8 @@ function ModsPage({
         )}
         <div className="mod-body">
           <div className="mod-main">
-            {/* 图标与名称、版本号+作者作为一个头部子分组；图标相对两行文字垂直居中。 */}
+            {/* 图标与名称、版本号+作者作为一个头部子分组；图标相对两行文字垂直居中。
+                没有可显示图标时不保留占位，右侧文字左移到图标位置，与简介左对齐。 */}
             <div className="mod-head">
               <ModIcon
                 modId={id}
@@ -2406,6 +2468,7 @@ function ModsPage({
                 size={MOD_ICON_STANDARD_SIZE}
                 aspect={displayModImageIsPreview(mod, imageMode) ? 'preview' : 'square'}
                 src={displayModImageUrl(mod, imageMode)}
+                collapseWhenEmpty
               />
               <div className="mod-head-text">
                 <div className="mod-title-row">
@@ -2417,7 +2480,33 @@ function ModsPage({
                     {mod.name}
                   </strong>
                   {/* 名称旁用来源标识区分官方、本地和创意工坊；简介留给模组原文或官方译文。 */}
-                  {sourceLabelText && <span className="pill pill-plain">{sourceLabelText}</span>}
+                  {sourceLabelText &&
+                    (workshopUrl ? (
+                      <a
+                        className="pill pill-plain pill-link"
+                        href={workshopUrl}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        title={copy.openWorkshopPage}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {sourceLabelText}
+                      </a>
+                    ) : canOpenLocalFolder ? (
+                      <button
+                        type="button"
+                        className="pill pill-plain pill-link"
+                        title={copy.openLocalModFolder}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          handleOpenLocalFolder()
+                        }}
+                      >
+                        {sourceLabelText}
+                      </button>
+                    ) : (
+                      <span className="pill pill-plain">{sourceLabelText}</span>
+                    ))}
                   {mod.isTranslation && <span className="pill pill-trans">{copy.translationMod}</span>}
                   {(mod.translations?.length ?? 0) > 0 && (
                     <span className="pill pill-trans">{copy.translationApplied}</span>
@@ -2425,10 +2514,10 @@ function ModsPage({
                 </div>
                 <p
                   className="muted small mod-meta"
-                  onMouseEnter={(e) => showHoverTip(e, `v${mod.version} · ${mod.author}`)}
+                  onMouseEnter={(e) => showHoverTip(e, metaText)}
                   onMouseLeave={scheduleHideHoverTip}
                 >
-                  v{mod.version} · {mod.author}
+                  {metaText}
                 </p>
               </div>
             </div>

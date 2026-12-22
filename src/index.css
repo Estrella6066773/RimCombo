@@ -2085,6 +2085,19 @@ button {
   flex: 0 0 auto;
 }
 
+/* 来源标识可点：创意工坊打开工坊页面，本地模组打开本地文件夹。 */
+.mod-title-row .pill-link {
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.mod-title-row .pill-link:hover,
+.mod-title-row .pill-link:focus-visible {
+  background: var(--accent-soft);
+  border-color: #6d5729;
+  color: var(--accent-ink);
+}
+
 .mod-name {
   min-width: 0;
   overflow: hidden;

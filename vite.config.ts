@@ -13,6 +13,7 @@ import {
   findLiveModPreview,
   launchLiveGame,
   listLiveInstalls,
+  openLiveModFolder,
   writeLiveActiveMods,
   writeLiveModSettings,
 } from './tools/export-rimworld-config.mjs'
@@ -25,6 +26,7 @@ function apiErrorCopy(language: string | null) {
       ? 'The request body needs a string array named packageIds.'
       : '请求体需要字符串数组 packageIds。',
     needChanges: english ? 'The request body needs an array named changes.' : '请求体需要数组 changes。',
+    needPackageId: english ? 'The request body needs a packageId string.' : '请求体需要字符串 packageId。',
     needCombos: english ? 'The request body needs an array named combos.' : '请求体需要数组 combos。',
     needSettings: english ? 'The request body needs program settings.' : '请求体需要程序设置。',
     needDrafts: english ? 'The request body needs an object named drafts.' : '请求体需要对象 drafts。',
@@ -39,6 +41,7 @@ function apiErrorCopy(language: string | null) {
  *   GET /api/local-rimworld 调用 buildLiveGameSnapshot，供页面启动时接入真实启用列表与设置。
  *   查询参数 language 决定官方核心与扩展包的名称、简介所用语言。
  *   GET /api/local-rimworld/icon 按 packageId 返回图片；kind=preview 时取 About/Preview，否则取模组图标。
+ *   POST /api/local-rimworld/open-folder 按 packageId 在系统文件管理器中打开模组文件夹。
  *   普通模组图标来自 About/ModIcon；官方核心与扩展包来自 ExpansionDef.iconPath 指向的游戏贴图。
  *   GET /api/local-rimworld/installs 调用 listLiveInstalls，供重新扫描安装路径。
  *   POST /api/local-rimworld/active-mods 调用 writeLiveActiveMods，只改 ModsConfig.xml 的 activeMods。
@@ -126,6 +129,23 @@ function localRimWorldApi(): Plugin {
           } catch (err) {
             send(500, { error: err instanceof Error ? err.message : String(err) })
           }
+          return
+        }
+
+        if (url === '/api/local-rimworld/open-folder' && req.method === 'POST') {
+          void readJson()
+            .then((payload) => {
+              const body = payload as { packageId?: unknown; language?: unknown }
+              const language = typeof body.language === 'string' ? body.language : '简体中文'
+              if (typeof body.packageId !== 'string' || !body.packageId.trim()) {
+                send(400, { error: apiErrorCopy(language).needPackageId })
+                return
+              }
+              send(200, openLiveModFolder(body.packageId))
+            })
+            .catch((err) => {
+              send(404, { error: err instanceof Error ? err.message : String(err) })
+            })
           return
         }
 

@@ -4,7 +4,8 @@
 //
 // 维护说明 · 联动
 //   App 在接入本机配置后调用 liveModIcons.ts 的 setLiveModIconUrls，把当前应显示的图片地址写入对照表。
-//   ModIcon 优先显示调用方传入的 src，其次查找对照表；没有图标时留出空白占位。
+//   ModIcon 优先显示调用方传入的 src，其次查找对照表；没有图标时默认留出空白占位，
+//   Mod 页卡片传入 collapseWhenEmpty，无图时不占位，让右侧文字左移到图标位置。
 //   组合卡片用 liveModIcons.ts 的 hasVisibleModImage 过滤，只画出有图的模组。
 //
 // 维护说明 · 易错
@@ -217,15 +218,16 @@ const MOD_ICONS: Record<string, ModIconDef> = {
 }
 
 /**
- * 模组图标。有 ModIcon 或演示 SVG 时显示对应图案；没有图标时留出空白占位。
+ * 模组图标。有 ModIcon 或演示 SVG 时显示对应图案；没有图标时默认留出空白占位。
  *
  * 维护说明 · 联动
  *   启动页、组合卡片、Mod 页、差异预览和导入对话框都通过本组件显示图标。
  *   本机图片地址来自 ModInfo.iconUrl，或来自 liveModIcons.ts 对照表。
  *   调用方传入 aspect="preview" 时，宽高按标准封面 640×360 计算。
+ *   Mod 页模组卡片传入 collapseWhenEmpty，没有可显示图标时不渲染占位，右侧文字左移到图标位置。
  *
  * 维护说明 · 易错
- *   空白占位仍占用原来的宽高，避免名称左右错位。
+ *   默认空白占位仍占用原来的宽高，避免名称左右错位；collapseWhenEmpty 仅用于无图时需要左移内容的场景。
  *   演示 SVG 始终按正方形绘制，不要把演示图拉成 16:9。
  */
 export function ModIcon({
@@ -233,6 +235,7 @@ export function ModIcon({
   size = 36,
   src,
   aspect = 'square',
+  collapseWhenEmpty = false,
 }: {
   modId: string
   name?: string
@@ -241,6 +244,8 @@ export function ModIcon({
   src?: string
   /** square 对应标准 ModIcon；preview 对应标准 Preview 的 16:9。 */
   aspect?: 'square' | 'preview'
+  /** 没有可显示图片且没有演示图标时返回 null，不保留空占位。 */
+  collapseWhenEmpty?: boolean
 }) {
   const resolvedSrc = src || liveModIconUrl(modId)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
@@ -263,6 +268,7 @@ export function ModIcon({
   }
   const icon = MOD_ICONS[modId]
   if (!icon) {
+    if (collapseWhenEmpty) return null
     return (
       <span
         className={`mod-icon mod-icon-empty${previewBox ? ' mod-icon-preview' : ''}`}

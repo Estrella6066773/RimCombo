@@ -78,6 +78,12 @@ export interface ModInfo {
   settingsSource?: string
   /** 模组安装来源。卡片名称旁用来源标识显示，不写进简介。 */
   source?: ModSource
+  /** 模组的 Package ID；用于按 Package ID 打开本地模组文件夹。 */
+  packageId?: string
+  /** 模组所在文件夹名。 */
+  folderName?: string
+  /** 创意工坊条目的数字 ID；用于打开对应创意工坊页面。 */
+  workshopId?: string
   /** 是否由「读取本地模组」从用户选择的文件夹解析而来。 */
   importedFrom?: string
   /** 开发服务提供的本机模组图标地址；没有可用图片时为空。 */

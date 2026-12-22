@@ -35,6 +35,8 @@ interface LiveModRecord {
   description?: string
   version: string
   source: string
+  folderName?: string | null
+  workshopId?: string | null
   resolved: boolean
   hasIcon?: boolean
   hasPreview?: boolean
@@ -66,7 +68,7 @@ function toModInfo(record: LiveModRecord, language: string): ModInfo {
     id: record.id || modIdForPackage(record.packageId),
     name: record.name || record.packageId,
     author: record.author || (record.resolved ? copy.unknownAuthor : copy.unreadAbout),
-    version: record.version || copy.unknownVersion,
+    version: record.version || copy.unlabeledVersion,
     description: record.description?.trim() ?? '',
     settings: record.settings ?? [],
     settingsSource: record.settingsSource || undefined,
@@ -80,6 +82,9 @@ function toModInfo(record: LiveModRecord, language: string): ModInfo {
           ? undefined
           : copy.enabledWithoutAbout,
     source: liveModSource(record.source),
+    packageId: record.packageId || undefined,
+    folderName: record.folderName ?? undefined,
+    workshopId: record.workshopId ?? undefined,
     importedFrom: record.packageId,
     iconUrl: record.hasIcon
       ? `/api/local-rimworld/icon?packageId=${encodeURIComponent(record.packageId)}`
@@ -252,6 +257,27 @@ export async function saveCombosViaDevServer(
     throw new Error(uiCopy(language).incompleteApiPayload)
   }
   return saved
+}
+
+/** 通过开发服务在系统文件管理器中打开指定模组的本地文件夹。 */
+export async function openModFolderViaDevServer(
+  packageId: string,
+  language = '简体中文',
+): Promise<{ opened: boolean; folderPath: string }> {
+  const response = await fetch('/api/local-rimworld/open-folder', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ packageId, language }),
+  })
+  const payload = (await response.json().catch(() => ({}))) as {
+    opened?: boolean
+    folderPath?: string
+    error?: string
+  }
+  if (!response.ok || !payload.opened) {
+    throw new Error(payload.error || uiCopy(language).openLocalModFailed(''))
+  }
+  return { opened: true, folderPath: payload.folderPath ?? '' }
 }
 
 /** 通过开发服务在本机启动 RimWorld。 */

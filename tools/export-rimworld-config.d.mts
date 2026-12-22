@@ -60,6 +60,14 @@ export function findLiveModPreview(
   packageId: string,
   options?: Record<string, unknown>,
 ): { filePath: string; mime: string } | null
+export function findLiveModFolder(
+  packageId: string,
+  options?: Record<string, unknown>,
+): string | null
+export function openLiveModFolder(
+  packageId: string,
+  options?: Record<string, unknown>,
+): { opened: boolean; folderPath: string }
 export function listLiveInstalls(options?: Record<string, unknown>): LiveGameSnapshot['installs']
 export function launchLiveGame(options?: Record<string, unknown> & { dryRun?: boolean; gameDir?: string }): {
   started: boolean

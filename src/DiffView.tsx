@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react'
 import { ModIcon } from './icons'
 import { displayModImageUrl, type ModImageMode } from './liveModIcons'
+import { formatModVersion } from './modVersion'
 import { settingToggleLabel } from './uiCopy'
 import { useUiCopy, useUiLanguage } from './uiLanguage'
 import type { ConfigDiff, SettingChange } from './types'
@@ -112,7 +113,7 @@ export function DiffView({
               <li key={m.id}>
                 <span className="tag tag-add">+</span>
                 <ModIcon modId={m.id} name={m.name} size={18} src={displayModImageUrl(m, imageMode)} /> {m.name}
-                <span className="muted"> v{m.version}</span>
+                <span className="muted"> {formatModVersion(m.version, language)}</span>
               </li>
             ))}
           </ul>
@@ -130,7 +131,7 @@ export function DiffView({
               <li key={m.id}>
                 <span className="tag tag-remove">−</span>
                 <ModIcon modId={m.id} name={m.name} size={18} src={displayModImageUrl(m, imageMode)} /> {m.name}
-                <span className="muted"> v{m.version}</span>
+                <span className="muted"> {formatModVersion(m.version, language)}</span>
               </li>
             ))}
           </ul>

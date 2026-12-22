@@ -132,6 +132,14 @@ function readLanguageFile(languagesDir, kind, relativePath) {
   return ''
 }
 
+function readGameVersion(gameDir) {
+  try {
+    return fs.readFileSync(path.join(gameDir, 'Version.txt'), 'utf8').trim()
+  } catch {
+    return ''
+  }
+}
+
 function readExpansionDefs(gameDir) {
   const defsPath = path.join(gameDir, 'Data', 'Core', 'Defs', 'Misc', 'ExpansionDefs', 'ExpansionDefs.xml')
   let xml = ''
@@ -212,6 +220,8 @@ export function officialLocalizedMeta(packageId, language, gameDirs) {
     return {
       name: injected?.name || expansion.name,
       description: injected?.description || expansion.description,
+      // 官方核心与扩展包不在 About.xml 里写 modVersion，版本跟随当前安装的游戏版本。
+      version: readGameVersion(gameDir),
     }
   }
   return null
@@ -263,8 +273,12 @@ export function localizedModAbout(folderPath, language) {
   return null
 }
 
-/** 官方内容走 ExpansionDef；普通模组在有对应语言 About 时覆盖名称与简介。 */
-export function localizeInstalledModMeta(meta, language, gameDirs) {
+/**
+ * 官方内容走 ExpansionDef；普通模组在有对应语言 About 时覆盖名称与简介。
+ * 官方核心 / 扩展包若未在 About.xml 声明自己的 modVersion，则使用游戏版本
+ * （优先安装目录 Version.txt，缺失时退回 ModsConfig.xml 的 version）。
+ */
+export function localizeInstalledModMeta(meta, language, gameDirs, gameVersionFallback = '') {
   if (!meta) return meta
   const official = officialLocalizedMeta(meta.packageId, language, gameDirs)
   if (official) {
@@ -272,6 +286,7 @@ export function localizeInstalledModMeta(meta, language, gameDirs) {
       ...meta,
       name: official.name || meta.name,
       description: official.description || meta.description,
+      version: meta.version || official.version || gameVersionFallback,
     }
   }
   const localized = localizedModAbout(meta.folderPath, language)

@@ -4,6 +4,7 @@ import { CheckToggle } from './controls'
 import { publishMetaFor } from './data'
 import { ModIcon } from './icons'
 import { processPackageImage, processWorkshopImage } from './imageCompression'
+import { formatModVersion, hasModVersion } from './modVersion'
 import { canUseLocalWorkspace, isPackageDirty } from './localWorkspace'
 import { MOTION, usePresence, usePresenceValue } from './motion'
 import { AnimatedSelect, FormError } from './motion.tsx'
@@ -414,6 +415,7 @@ export function DeveloperWorkspace({
     onGoMods: () => void
 }) {
     const copy = useUiCopyDev()
+    const language = useUiLanguage()
     const tutorial = workspaceTutorial(copy)
     const [picking, setPicking] = useState(false)
     const [wsError, setWsError] = useState('')
@@ -514,7 +516,7 @@ export function DeveloperWorkspace({
                                         <span className="dev-item-main">
                                             <span className="dev-item-name">{m.name}</span>
                                             <span className="dev-item-meta">
-                                                v{m.version} · {m.author}
+                                                {formatModVersion(m.version, language)} · {m.author}
                                             </span>
                                         </span>
                                         {dirtyItem && <span className="dev-item-flag">{copy.unsaved}</span>}
@@ -537,7 +539,7 @@ export function DeveloperWorkspace({
                                     <div>
                                         <h2>{mod.name}</h2>
                                         <p className="muted small">
-                                            v{mod.version} · {mod.author} ·{' '}
+                                            {formatModVersion(mod.version, language)} · {mod.author} ·{' '}
                                             {mod.origin === 'local'
                                                 ? copy.localFolder(mod.folderName ?? '')
                                                 : copy.demoMod}
@@ -999,7 +1001,7 @@ function PackageModule({
                                 {draft.name.trim() || copy.unnamedMod}
                             </div>
                             <div className="muted small">
-                                v{mod.version} · {mod.author}
+                                {formatModVersion(mod.version, language)} · {mod.author}
                             </div>
                             {!coverIsWidescreen && draft.cover && (
                                 <p className="small studio-media-note studio-media-warn">
@@ -1547,8 +1549,9 @@ function WorkshopModule({
             {
                 id: 'version',
                 label: copy.checkVersion,
-                ok: /^v?\d+\.\d+\.\d+$/.test(mod.version.trim()),
-                detail: copy.versionDetail(mod.version || copy.emptyValue),
+                // RimWorld 没有统一的版本号格式，只要填写了非占位的版本即可通过。
+                ok: hasModVersion(mod.version),
+                detail: copy.versionDetail(formatModVersion(mod.version, language)),
             },
             {
                 id: 'description',
@@ -2208,7 +2211,9 @@ function WorkshopModule({
                                         src={savedPackage.icon?.url}
                                     />
                                     <span>{mod.author}</span>
-                                    <span className="muted small">· v{mod.version}</span>
+                                    <span className="muted small">
+                                        · {formatModVersion(mod.version, language)}
+                                    </span>
                                 </div>
                                 <div className="workshop-page-actions">
                                     <span className="workshop-subscribe-mock">{copy.subscribe}</span>
