@@ -2,7 +2,7 @@
 //
 // 维护说明 · 联动
 //   vite 本机接口 GET/PUT /api/local-rimworld/program-data 调用本模块。
-//   页面启动时读取界面语言、开发者模式、模组图片和工坊草稿。
+//   页面启动时读取界面语言、开发者模式、可用性测试模式、模组图片和工坊草稿。
 //   文件路径由 programData.mjs 解析到程序专属目录。
 //
 // 维护说明 · 易错
@@ -41,6 +41,7 @@ export function readProgramSettings() {
   return {
     uiLanguage: parseLanguage(parsed.uiLanguage),
     developerMode: parsed.developerMode === true,
+    usabilityTestMode: parsed.usabilityTestMode === true,
     modImageMode: parseImageMode(parsed.modImageMode),
   }
 }
@@ -53,12 +54,14 @@ export function writeProgramSettings(settings) {
     formatVersion: PROGRAM_SETTINGS_FORMAT_VERSION,
     uiLanguage: parseLanguage(settings.uiLanguage),
     developerMode: settings.developerMode === true,
+    usabilityTestMode: settings.usabilityTestMode === true,
     modImageMode: parseImageMode(settings.modImageMode),
   }
   writeJsonFile(programDataFile(SETTINGS_FILE), next)
   return {
     uiLanguage: next.uiLanguage,
     developerMode: next.developerMode,
+    usabilityTestMode: next.usabilityTestMode,
     modImageMode: next.modImageMode,
   }
 }

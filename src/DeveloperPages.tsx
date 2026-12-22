@@ -377,6 +377,7 @@ export function DeveloperWorkspace({
     mods,
     workspaceKind,
     workspaceFolderName,
+    usabilityTestMode,
     onPickLocalWorkspace,
     onLeaveLocalWorkspace,
     selectedModId,
@@ -397,6 +398,8 @@ export function DeveloperWorkspace({
     mods: DevMod[]
     workspaceKind: 'demo' | 'local'
     workspaceFolderName?: string
+    /** 可用性测试开启时只能使用演示工作区，选择本地模组文件夹的按钮会被隐藏。 */
+    usabilityTestMode: boolean
     onPickLocalWorkspace: () => Promise<void>
     onLeaveLocalWorkspace: () => void
     selectedModId: string
@@ -468,7 +471,7 @@ export function DeveloperWorkspace({
                         <button type="button" className="btn" onClick={onLeaveLocalWorkspace}>
                             {copy.backToDemo}
                         </button>
-                    ) : (
+                    ) : usabilityTestMode ? null : (
                         <button
                             type="button"
                             className="btn btn-primary"
@@ -479,6 +482,11 @@ export function DeveloperWorkspace({
                         </button>
                     )}
                 </div>
+                {usabilityTestMode && workspaceKind === 'demo' && (
+                    <p className="muted small">
+                        {copy.usabilityTestWorkspaceHint}
+                    </p>
+                )}
                 {!localSupported && workspaceKind === 'demo' && (
                     <p className="muted small">
                         {copy.workspaceUnsupported}

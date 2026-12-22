@@ -50,7 +50,7 @@ function apiErrorCopy(language: string | null) {
  *   GET /api/local-rimworld/combos 读取本机组合库；PUT 同一路径覆盖写入已保存组合。
  *   组合库按 Package ID 保存启用顺序和设置，文件在程序目录 RimCombo/ 下。
  *   GET /api/local-rimworld/program-data 读取程序设置与创意工坊草稿。
- *   PUT /api/local-rimworld/program-data/settings 写入界面语言、开发者模式与模组图片。
+ *   PUT /api/local-rimworld/program-data/settings 写入界面语言、开发者模式、可用性测试模式与模组图片。
  *   PUT /api/local-rimworld/program-data/workshop-drafts 写入创意工坊草稿。
  *   接口错误文案按查询参数或请求体里的 language 选择中文或英文。
  *

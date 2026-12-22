@@ -145,6 +145,7 @@ interface Feedback {
 
 const WORKSHOP_DRAFTS_STORAGE_KEY = 'rimcombo.workshopDrafts.v1'
 const DEVELOPER_MODE_STORAGE_KEY = 'rimcombo.developerMode.v1'
+const USABILITY_TEST_MODE_STORAGE_KEY = 'rimcombo.usabilityTestMode.v1'
 const MOD_IMAGE_MODE_STORAGE_KEY = 'rimcombo.modImageMode.v1'
 const UI_LANGUAGE_STORAGE_KEY = 'rimcombo.uiLanguage.v1'
 
@@ -315,6 +316,15 @@ export default function App() {
           return 'icon' as const
         }
       })()
+  const initialUsabilityTestMode = programBundle?.settings
+    ? programBundle.settings.usabilityTestMode
+    : (() => {
+        try {
+          return readStoredValue(USABILITY_TEST_MODE_STORAGE_KEY) === '1'
+        } catch {
+          return false
+        }
+      })()
   const initialWorkshopDrafts = programBundle?.workshopDrafts
     ? programBundle.workshopDrafts
     : (() => {
@@ -335,6 +345,7 @@ export default function App() {
           onUiLanguageChange={setUiLanguage}
           programBundle={programBundle}
           initialDeveloperMode={initialDeveloperMode}
+          initialUsabilityTestMode={initialUsabilityTestMode}
           initialImageMode={initialImageMode}
           initialWorkshopDrafts={initialWorkshopDrafts}
         />
@@ -348,6 +359,7 @@ function AppShell({
   onUiLanguageChange,
   programBundle,
   initialDeveloperMode,
+  initialUsabilityTestMode,
   initialImageMode,
   initialWorkshopDrafts,
 }: {
@@ -355,6 +367,7 @@ function AppShell({
   onUiLanguageChange: (language: string) => void
   programBundle: ProgramDataBundle | null
   initialDeveloperMode: boolean
+  initialUsabilityTestMode: boolean
   initialImageMode: ModImageMode
   initialWorkshopDrafts: Record<string, WorkshopDraft>
 }) {
@@ -393,6 +406,11 @@ function AppShell({
   const copy = uiCopy(uiLanguage)
   /** 开发者模式：在设置中启用后才显示开发者分组与「模组管理」页面。 */
   const [developerMode, setDeveloperMode] = useState<boolean>(initialDeveloperMode)
+  /**
+   * 可用性测试：在设置中开启后只使用内置演示数据，不接入本机 RimWorld 配置、
+   * 不启动真实游戏、不扫描本机安装，也不读写本地模组文件夹。
+   */
+  const [usabilityTestMode, setUsabilityTestMode] = useState<boolean>(initialUsabilityTestMode)
   /** 模组图片显示方式：仅图标、预览图填补无图标、仅预览图。 */
   const [imageMode, setImageMode] = useState<ModImageMode>(initialImageMode)
   /**
@@ -409,7 +427,14 @@ function AppShell({
     initialDemoPackages(),
   )
   const [localWorkspace, setLocalWorkspace] = useState<LocalWorkspace | null>(null)
-  const [workshopDrafts, setWorkshopDrafts] = useState<Record<string, WorkshopDraft>>(initialWorkshopDrafts)
+  /**
+   * 程序目录里的真实创意工坊草稿快照：可用性测试开启时页面改用空白演示草稿，
+   * 且不把测试草稿写回磁盘；关闭可用性测试后用这份快照恢复。
+   */
+  const realWorkshopDraftsRef = useRef<Record<string, WorkshopDraft>>(initialWorkshopDrafts)
+  const [workshopDrafts, setWorkshopDrafts] = useState<Record<string, WorkshopDraft>>(() =>
+    initialUsabilityTestMode ? {} : initialWorkshopDrafts,
+  )
   const [workshopMedia, setWorkshopMedia] = useState<Record<string, WorkshopMedia>>({})
   const [devModId, setDevModId] = useState('demo:betterloading')
   const [devModule, setDevModule] = useState<DevModuleKey>('package')
@@ -419,6 +444,7 @@ function AppShell({
       void saveProgramSettings({
         uiLanguage: uiLanguage === 'English' ? 'English' : '简体中文',
         developerMode,
+        usabilityTestMode,
         modImageMode: imageMode,
       }).catch(() => {
         // 写入失败时设置仍保留在当前页面。
@@ -427,13 +453,17 @@ function AppShell({
     }
     try {
       window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, developerMode ? '1' : '0')
+      window.localStorage.setItem(USABILITY_TEST_MODE_STORAGE_KEY, usabilityTestMode ? '1' : '0')
       window.localStorage.setItem(MOD_IMAGE_MODE_STORAGE_KEY, imageMode)
     } catch {
       // 无法写入时退化为仅当前页面有效。
     }
-  }, [programBundle, uiLanguage, developerMode, imageMode])
+  }, [programBundle, uiLanguage, developerMode, usabilityTestMode, imageMode])
 
   useEffect(() => {
+    // 可用性测试期间的创意工坊草稿只留在当前页面，不写入程序目录或浏览器存储。
+    if (usabilityTestMode) return
+    realWorkshopDraftsRef.current = workshopDrafts
     if (programBundle) {
       void saveWorkshopDrafts(workshopDrafts).catch(() => {
         // 写入失败时草稿仍保留在当前页面。
@@ -445,7 +475,7 @@ function AppShell({
     } catch {
       // 忽略存储配额或隐私模式导致的失败：草稿仍保留在当前页面内存中。
     }
-  }, [programBundle, workshopDrafts])
+  }, [programBundle, usabilityTestMode, workshopDrafts])
 
   /**
    * 本机接入后按当前显示设置刷新图片对照表。
@@ -710,6 +740,10 @@ function AppShell({
   }
 
   function handleImportMods(entries: ImportedModEntry[], allRawFolders: RawModFolder[]) {
+    if (usabilityTestMode) {
+      setFeedback({ message: copy.usabilityTestBlocksImport, canUndo: false })
+      return
+    }
     setRawLocalFolders(allRawFolders)
     const importedMods = entries.map((e) => e.mod)
     const existingIds = new Set(mods.map((m) => m.id))
@@ -792,7 +826,7 @@ function AppShell({
         return
       }
     }
-    if (localGame?.writeMode === 'dev-server') {
+    if (!usabilityTestMode && localGame?.writeMode === 'dev-server') {
       void loadLocalGameFromDevServer(lang)
         .then((result) => {
           if (!result) throw new Error(nextCopy.apiUnavailable)
@@ -957,6 +991,10 @@ function AppShell({
   }
 
   async function handlePickLocalGame() {
+    if (usabilityTestMode) {
+      setFeedback({ message: copy.usabilityTestBlocksLocalPick, canUndo: false })
+      return
+    }
     if (localGameBusy) return
     setLocalGameBusy(true)
     try {
@@ -975,7 +1013,9 @@ function AppShell({
   }
 
   // 开发服务启动后自动接入本机真实配置；接口不可用时保持演示数据。
+  // 可用性测试开启时跳过自动接入，关闭后再接入本机配置。
   useEffect(() => {
+    if (usabilityTestMode) return
     let cancelled = false
     void Promise.resolve()
       .then(() => {
@@ -1000,9 +1040,9 @@ function AppShell({
     return () => {
       cancelled = true
     }
-    // 只在页面首次打开时接入一次，避免覆盖用户随后的手动操作。
+    // 只在可用性测试开关变化时重新接入，避免覆盖用户随后的手动操作。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [usabilityTestMode])
 
   /** 断开本机目录并恢复初始演示数据（不会改动磁盘上的 ModsConfig.xml）。 */
   function handleLeaveLocalGame() {
@@ -1029,6 +1069,58 @@ function AppShell({
       message: copy.disconnectedDemo(MODS_CONFIG_FILE_NAME),
       canUndo: false,
     })
+  }
+
+  /**
+   * 开启可用性测试时恢复全套内置演示内容，并关闭本地工作区与本机接入。
+   * 模组资料与创意工坊草稿也回到初始演示状态，避免测试改动混入真实数据。
+   */
+  function resetToDemoForTest() {
+    const demoConfigs = initialConfigs()
+    const demoActive = initialActiveCombos()['install-steam']
+    if (localWorkspace) revokeWorkspaceUrls(localWorkspace)
+    setLocalGame(null)
+    setLocalCombosHydrated(false)
+    setLocalGameBusy(false)
+    setLiveModIconUrls([])
+    setInstalls(INITIAL_INSTALLS)
+    setCurrentInstallId('install-steam')
+    setConfig(cloneConfig(demoConfigs['install-steam']))
+    setActiveComboId(demoActive)
+    setCombos(freshInitialCombos())
+    setMods(MODS)
+    setDirty(false)
+    setUndo(null)
+    setRawLocalFolders([])
+    setDisabledLayout(layoutFromEnabled(MODS.map((m) => m.id)))
+    setCollapsedGroups(new Set())
+    setVoiceOpen(false)
+    setModal(null)
+    setScanning(false)
+    setScanInfo('')
+    setLocalWorkspace(null)
+    setDevModId('demo:betterloading')
+    setDevModule('package')
+    setSavedPackages(initialDemoPackages())
+    setPackageDrafts(initialDemoPackages())
+    setWorkshopMedia({})
+  }
+
+  /**
+   * 切换可用性测试开关。
+   * 开启时立即回到演示数据并清除测试期草稿；关闭后由自动接入副作用重新读取本机配置，
+   * 同时恢复程序目录里保存的真实创意工坊草稿。
+   */
+  function handleUsabilityTestModeChange(enabled: boolean) {
+    setUsabilityTestMode(enabled)
+    if (enabled) {
+      resetToDemoForTest()
+      setWorkshopDrafts({})
+      setFeedback({ message: copy.usabilityTestOn, canUndo: false })
+      return
+    }
+    setWorkshopDrafts(realWorkshopDraftsRef.current)
+    setFeedback({ message: copy.usabilityTestOff, canUndo: false })
   }
 
   // ---- 保存组合（新建或覆盖已有组合） ----
@@ -1136,6 +1228,10 @@ function AppShell({
   }
 
   async function handlePickLocalWorkspace() {
+    if (usabilityTestMode) {
+      setFeedback({ message: copy.usabilityTestBlocksWorkspace, canUndo: false })
+      return
+    }
     const workspace = await pickLocalWorkspace(uiLanguage)
     if (!workspace) return
     const savedNext: Record<string, DevPackage> = {}
@@ -1170,7 +1266,7 @@ function AppShell({
   }
 
   async function handleSavePackage(modId: string, draft: DevPackage) {
-    if (localWorkspace) {
+    if (localWorkspace && !usabilityTestMode) {
       const target = localWorkspace.mods.find((m) => m.id === modId)
       if (!target) throw new Error(copy.missingLocalMod)
       const result = await writeLocalPackage(target, draft, uiLanguage)
@@ -1344,6 +1440,10 @@ function AppShell({
   }
 
   function handleScan() {
+    if (usabilityTestMode) {
+      setScanInfo(copy.usabilityTestBlocksScan)
+      return
+    }
     if (scanning) return
     setScanning(true)
     setScanInfo('')
@@ -1372,7 +1472,7 @@ function AppShell({
   function handleRefreshMods() {
     if (refreshingMods) return
     setRefreshingMods(true)
-    if (localGame?.writeMode === 'dev-server') {
+    if (!usabilityTestMode && localGame?.writeMode === 'dev-server') {
       void loadLocalGameFromDevServer(uiLanguage)
         .then((result) => {
           if (!result) throw new Error(copy.apiUnavailable)
@@ -1401,16 +1501,18 @@ function AppShell({
       return
     }
     window.setTimeout(() => {
-      // 演示模式以内置模组库为底；文件夹选择模式保留当前模组库。
-      const map = new Map<string, ModInfo>(localGame ? [] : MODS.map((m) => [m.id, m]))
-      if (localGame) {
+      // 演示模式与可用性测试以内置模组库为底；文件夹选择模式保留当前模组库。
+      const map = new Map<string, ModInfo>(
+        localGame && !usabilityTestMode ? [] : MODS.map((m) => [m.id, m]),
+      )
+      if (localGame && !usabilityTestMode) {
         for (const m of mods) map.set(m.id, m)
       }
-      if (rawLocalFolders.length > 0) {
+      if (!usabilityTestMode && rawLocalFolders.length > 0) {
         const parsed = parseModFolders(rawLocalFolders, { language: uiLanguage })
         for (const r of parsed) map.set(r.mod.id, r.mod)
       }
-      if (localGame) {
+      if (localGame && !usabilityTestMode) {
         // 补回 ModsConfig.xml 中启用、但当前模组库里还没有元数据的先占位。
         for (const pkg of localGame.activeMods) {
           const candidate =
@@ -1432,11 +1534,16 @@ function AppShell({
     const comboLabel = activeCombo
       ? copy.comboQuoted(activeCombo.id === 'local-current' ? copy.localCurrentCombo : activeCombo.name)
       : copy.currentCustomConfig
-    if (!localGame || localGame.writeMode !== 'dev-server') {
+    if (usabilityTestMode || !localGame) {
       setFeedback({
-        message: localGame
-          ? copy.launchNeedsDevServer(comboLabel, MODS_CONFIG_FILE_NAME)
-          : copy.launchingSimulated(comboLabel, PLATFORM_LABEL[install.platform]),
+        message: copy.launchingSimulated(comboLabel, PLATFORM_LABEL[install.platform]),
+        canUndo: false,
+      })
+      return
+    }
+    if (localGame.writeMode !== 'dev-server') {
+      setFeedback({
+        message: copy.launchNeedsDevServer(comboLabel, MODS_CONFIG_FILE_NAME),
         canUndo: false,
       })
       return
@@ -1740,7 +1847,13 @@ function AppShell({
               onGroupRemove={handleGroupRemove}
               onSetting={updateSetting}
               onSaveClick={() => setModal({ type: 'save' })}
-              onOpenImport={() => setModal({ type: 'import' })}
+              onOpenImport={() => {
+                if (usabilityTestMode) {
+                  setFeedback({ message: copy.usabilityTestBlocksImport, canUndo: false })
+                  return
+                }
+                setModal({ type: 'import' })
+              }}
               onRefreshMods={handleRefreshMods}
               onStartSwitch={startSwitchFromGui}
               onGoCombos={() => setPage('combos')}
@@ -1755,6 +1868,8 @@ function AppShell({
               onLanguageChange={handleUiLanguageChange}
               developerMode={developerMode}
               onDeveloperModeChange={handleDeveloperModeChange}
+              usabilityTestMode={usabilityTestMode}
+              onUsabilityTestModeChange={handleUsabilityTestModeChange}
               imageMode={imageMode}
               onImageModeChange={handleImageModeChange}
               onOpenPath={() => {
@@ -1766,8 +1881,9 @@ function AppShell({
           {developerMode && shownPage === 'dev' && (
             <DeveloperWorkspace
               mods={devMods}
-              workspaceKind={localWorkspace ? 'local' : 'demo'}
+              workspaceKind={localWorkspace && !usabilityTestMode ? 'local' : 'demo'}
               workspaceFolderName={localWorkspace?.folderName}
+              usabilityTestMode={usabilityTestMode}
               onPickLocalWorkspace={handlePickLocalWorkspace}
               onLeaveLocalWorkspace={handleLeaveLocalWorkspace}
               config={currentConfig}
@@ -1855,6 +1971,7 @@ function AppShell({
           localGameVersion={localGame?.version ?? ''}
           localGameBusy={localGameBusy}
           localGameSupported={canUseLocalGame()}
+          usabilityTestMode={usabilityTestMode}
           closing={modalPresence.closing}
           onRescan={handleScan}
           onApply={handlePathConfirm}
@@ -3527,6 +3644,7 @@ function PathDialog({
   localGameVersion,
   localGameBusy,
   localGameSupported,
+  usabilityTestMode,
   closing = false,
   onRescan,
   onApply,
@@ -3543,6 +3661,7 @@ function PathDialog({
   localGameVersion: string
   localGameBusy: boolean
   localGameSupported: boolean
+  usabilityTestMode: boolean
   closing?: boolean
   onRescan: () => void
   onApply: (install: Install, isNew: boolean) => void
@@ -3606,6 +3725,11 @@ function PathDialog({
         <p className="muted">
           {copy.pathDialogIntro(installs.length)}
         </p>
+        {usabilityTestMode && (
+          <p className="muted small" role="status">
+            {copy.usabilityTestPathHint}
+          </p>
+        )}
 
         <div className="path-options" role="radiogroup" aria-label={copy.discoveredInstalls}>
           {installs.map((ins) => {
@@ -3730,7 +3854,7 @@ function PathDialog({
             <button
               type="button"
               className="btn"
-              disabled={!localGameSupported || localGameBusy}
+              disabled={usabilityTestMode || !localGameSupported || localGameBusy}
               onClick={onPickLocalGame}
             >
               {localGameBusy
@@ -3760,7 +3884,7 @@ function PathDialog({
             type="button"
             className="btn btn-quiet modal-actions-end"
             onClick={onRescan}
-            disabled={scanning}
+            disabled={usabilityTestMode || scanning}
           >
             {scanning ? copy.scanning : copy.rescan}
           </button>
@@ -3776,6 +3900,8 @@ function SettingsPage({
   onLanguageChange,
   developerMode,
   onDeveloperModeChange,
+  usabilityTestMode,
+  onUsabilityTestModeChange,
   imageMode,
   onImageModeChange,
   onOpenPath,
@@ -3785,6 +3911,8 @@ function SettingsPage({
   onLanguageChange: (language: string) => void
   developerMode: boolean
   onDeveloperModeChange: (enabled: boolean) => void
+  usabilityTestMode: boolean
+  onUsabilityTestModeChange: (enabled: boolean) => void
   imageMode: ModImageMode
   onImageModeChange: (mode: ModImageMode) => void
   onOpenPath: () => void
@@ -3870,6 +3998,15 @@ function SettingsPage({
               </span>
             </span>
             <CheckToggle checked={developerMode} onChange={onDeveloperModeChange} />
+          </label>
+          <label className="settings-row">
+            <span>
+              <strong>{copy.usabilityTestMode}</strong>
+              <span className="muted small settings-desc">
+                {copy.usabilityTestModeHint}
+              </span>
+            </span>
+            <CheckToggle checked={usabilityTestMode} onChange={onUsabilityTestModeChange} />
           </label>
         </div>
       </section>
