@@ -249,7 +249,7 @@ export function SaveComboDialog({
           <div className="modal-actions">
             <button
               type="button"
-              className={`btn ${overwriteCombo ? 'btn-warn' : 'btn-primary'}`}
+              className={`btn ${overwriteCombo ? 'btn-danger' : 'btn-primary'}`}
               onClick={submit}
             >
               {overwriteCombo ? copy.overwriteExisting : copy.saveAsCombo}
@@ -280,7 +280,7 @@ export function SaveComboDialog({
                 : copy.noModifiedSettings}
             </p>
             <div className="modal-actions">
-              <button type="button" className="btn btn-warn" onClick={confirmOverwrite}>
+              <button type="button" className="btn btn-danger" onClick={confirmOverwrite}>
                 {copy.confirmOverwrite}
               </button>
               <button
@@ -296,6 +296,48 @@ export function SaveComboDialog({
         </div>
       )}
     </>
+  )
+}
+
+export function DeleteComboDialog({
+  combo,
+  active = false,
+  closing = false,
+  onCancel,
+  onConfirm,
+}: {
+  combo: Combo
+  /** 删除当前使用中的组合时，补充说明当前配置的去向。 */
+  active?: boolean
+  closing?: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const copy = useUiCopy()
+  const name = combo.name
+  return (
+    <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="presentation">
+      <div
+        className="modal"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-combo-title"
+        aria-describedby="delete-combo-desc"
+      >
+        <h2 id="delete-combo-title">{copy.confirmDeleteComboTitle(name)}</h2>
+        <p id="delete-combo-desc">{copy.confirmDeleteComboBody}</p>
+        {active && <p className="muted">{copy.confirmDeleteComboActiveHint}</p>}
+        {combo.note && <p className="muted small">{combo.note}</p>}
+        <div className="modal-actions">
+          <button type="button" className="btn btn-danger" onClick={onConfirm}>
+            {copy.confirmDeleteCombo}
+          </button>
+          <button type="button" className="btn" autoFocus onClick={onCancel}>
+            {copy.cancel}
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -382,7 +424,7 @@ export function DirtyPromptDialog({
           <button type="button" className="btn btn-primary" onClick={onSaveCurrent}>
             {copy.saveCurrentCombo}
           </button>
-          <button type="button" className="btn btn-warn" onClick={onDiscard}>
+          <button type="button" className="btn btn-danger" onClick={onDiscard}>
             {copy.discardAndSwitch}
           </button>
           <button type="button" className="btn" onClick={onCancel}>

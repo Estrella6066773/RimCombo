@@ -22,7 +22,7 @@ import {
   settingKey,
 } from './data'
 import { DeveloperWorkspace, type DevModuleKey } from './DeveloperPages'
-import { DirtyPromptDialog, SaveComboDialog, SwitchPreviewDialog } from './Dialogs'
+import { DeleteComboDialog, DirtyPromptDialog, SaveComboDialog, SwitchPreviewDialog } from './Dialogs'
 import { ModIcon, PlatformBadge, PlatformIcon } from './icons'
 import {
   displayModImageIsPreview,
@@ -127,6 +127,7 @@ type ModalState =
   | { type: 'save'; returnTo?: { combo: Combo; via: 'gui' | 'voice' } }
   | { type: 'preview'; combo: Combo }
   | { type: 'dirty'; combo: Combo; via: 'gui' | 'voice' }
+  | { type: 'delete-combo'; combo: Combo }
   | { type: 'path' }
   | { type: 'import' }
   | null
@@ -1177,6 +1178,47 @@ function AppShell({
     }
   }
 
+  /** 复制一套组合为新的已保存组合：配置深拷贝，名称自动避开已有组合。 */
+  function handleCopyCombo(combo: Combo) {
+    const sourceName = combo.id === 'local-current' ? copy.localCurrentCombo : combo.name
+    const taken = new Set(
+      combos.map((c) => (c.id === 'local-current' ? copy.localCurrentCombo : c.name)),
+    )
+    let index = 1
+    let name = copy.copyComboName(sourceName, index)
+    while (taken.has(name)) {
+      index += 1
+      name = copy.copyComboName(sourceName, index)
+    }
+    const newCombo: Combo = {
+      id: `combo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      name,
+      note: copy.copiedFromCombo(sourceName),
+      updatedAt: nowLabel(),
+      config: cloneConfig(combo.config),
+    }
+    setCombos((prev) => [...prev, newCombo])
+    setFeedback({ message: copy.copiedCombo(name), canUndo: false })
+  }
+
+  /**
+   * 删除已保存组合（local-current 不可删除）。
+   * 删除当前使用中的组合时，保留当前配置但改记为未保存自定义配置。
+   */
+  function handleDeleteCombo(combo: Combo) {
+    if (combo.id === 'local-current') return
+    setCombos((prev) => prev.filter((c) => c.id !== combo.id))
+    if (activeComboId === combo.id) {
+      setActiveComboId(null)
+      setDirty(true)
+    }
+    setUndo((prev) =>
+      prev && prev.activeComboId === combo.id ? { ...prev, activeComboId: null } : prev,
+    )
+    setModal(null)
+    setFeedback({ message: copy.deletedCombo(combo.name), canUndo: false })
+  }
+
   // ---- 应用切换 / 撤销 ----
   async function applySwitch(combo: Combo) {
     const ok = await writeLocalActiveMods(combo.config.enabled)
@@ -1822,6 +1864,8 @@ function AppShell({
               modById={modById}
               imageMode={imageMode}
               onStartSwitch={startSwitchFromGui}
+              onCopyCombo={handleCopyCombo}
+              onRequestDeleteCombo={(combo) => setModal({ type: 'delete-combo', combo })}
               onSaveClick={() => setModal({ type: 'save' })}
               onVoiceClick={() => setVoiceOpen(true)}
             />
@@ -1961,6 +2005,15 @@ function AppShell({
           onCancel={() => setModal(null)}
         />
       )}
+      {modalPresence.mounted && shownModal?.type === 'delete-combo' && (
+        <DeleteComboDialog
+          combo={shownModal.combo}
+          active={shownModal.combo.id === activeComboId}
+          closing={modalPresence.closing}
+          onCancel={() => setModal(null)}
+          onConfirm={() => handleDeleteCombo(shownModal.combo)}
+        />
+      )}
       {modalPresence.mounted && shownModal?.type === 'path' && (
         <PathDialog
           installs={installs}
@@ -2007,6 +2060,8 @@ function CombosPage({
   modById,
   imageMode,
   onStartSwitch,
+  onCopyCombo,
+  onRequestDeleteCombo,
   onSaveClick,
   onVoiceClick,
 }: {
@@ -2018,6 +2073,8 @@ function CombosPage({
   modById: Record<string, ModInfo>
   imageMode: ModImageMode
   onStartSwitch: (combo: Combo) => void
+  onCopyCombo: (combo: Combo) => void
+  onRequestDeleteCombo: (combo: Combo) => void
   onSaveClick: () => void
   onVoiceClick: () => void
 }) {
@@ -2082,14 +2139,16 @@ function CombosPage({
           <h2>{copy.savedCombos}</h2>
           <span className="muted small">{copy.comboCountHint(combos.length)}</span>
         </div>
+        {combos.length === 0 && <p className="muted">{copy.noSavedCombos}</p>}
         <div className="combo-grid">
           {combos.map((c) => {
             const isActive = c.id === activeComboId
             const isDisabled = isActive && !dirty
+            const comboName = c.id === 'local-current' ? copy.localCurrentCombo : c.name
             return (
               <article key={c.id} className={`combo-card ${isActive ? 'is-active' : ''}`}>
                 <div className="combo-card-head">
-                  <h3>{c.id === 'local-current' ? copy.localCurrentCombo : c.name}</h3>
+                  <h3>{comboName}</h3>
                   {isActive && <span className="pill pill-ok">{copy.inUse}</span>}
                 </div>
                 <p className="muted small combo-note">{c.note}</p>
@@ -2103,14 +2162,36 @@ function CombosPage({
                   {summarizeEnabledNames(c.config.enabled, modById, language)}
                 </p>
                 <p className="muted small">{copy.updatedAt(c.updatedAt)}</p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={isDisabled}
-                  onClick={() => onStartSwitch(c)}
-                >
-                  {isActive ? (dirty ? copy.restoreCombo : copy.inUse) : copy.switchToCombo}
-                </button>
+                <div className="combo-card-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={isDisabled}
+                    onClick={() => onStartSwitch(c)}
+                  >
+                    {isActive ? (dirty ? copy.restoreCombo : copy.inUse) : copy.switchToCombo}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    title={copy.copyCombo}
+                    aria-label={`${copy.copyCombo} ${comboName}`}
+                    onClick={() => onCopyCombo(c)}
+                  >
+                    {copy.copyCombo}
+                  </button>
+                  {c.id !== 'local-current' && (
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      title={copy.deleteCombo}
+                      aria-label={`${copy.deleteCombo} ${comboName}`}
+                      onClick={() => onRequestDeleteCombo(c)}
+                    >
+                      {copy.deleteCombo}
+                    </button>
+                  )}
+                </div>
               </article>
             )
           })}

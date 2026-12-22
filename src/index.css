@@ -156,18 +156,18 @@
   --tone-warn-dark-active: #312610;
   --tone-warn-outline: #100d06;
 
-  /* 危险：删除路径 / 危险芯片 */
-  --tone-danger-face: #6a512f;
-  --tone-danger-face-hover: #75523a;
-  --tone-danger-face-active: #4a2a1f;
-  --tone-danger-light: #7c6138;
-  --tone-danger-light-hover: #8b6145;
-  --tone-danger-light-active: #593325;
-  --tone-danger-dark: #4a3b23;
-  --tone-danger-dark-hover: #543b2a;
-  --tone-danger-dark-active: #331d15;
-  --tone-danger-outline: #1c0e01;
-  --tone-danger-ink: #f7d0c0;
+  /* 危险：删除路径 / 删除组合 / 危险芯片（红底白字） */
+  --tone-danger-face: #a12b24;
+  --tone-danger-face-hover: #b5332b;
+  --tone-danger-face-active: #7d201b;
+  --tone-danger-light: #c63d33;
+  --tone-danger-light-hover: #d9493e;
+  --tone-danger-light-active: #9d2e26;
+  --tone-danger-dark: #6e1d18;
+  --tone-danger-dark-hover: #7f221c;
+  --tone-danger-dark-active: #521512;
+  --tone-danger-outline: #2a0806;
+  --tone-danger-ink: #ffffff;
 
   /* 兼容别名：历史类名与设计规格仍可引用，全部映射到统一令牌 */
   --btn-face: var(--tone-brown-face);
@@ -1528,10 +1528,42 @@ button {
   margin-right: 2px;
 }
 
-.combo-card .btn {
-  flex: 0 0 auto;
+.combo-card-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  flex-wrap: wrap;
   margin-top: auto;
-  align-self: flex-start;
+}
+
+/* 同一排的切换、复制、删除按钮保持相同高度与内边距。 */
+.combo-card-actions .btn {
+  flex: 0 0 auto;
+  margin-top: 0;
+  align-self: stretch;
+  font-size: 14px;
+  padding: 4px 11px;
+}
+
+/* 组合卡片上的删除按钮沿用危险操作色调。 */
+.btn.btn-danger {
+  --bevel-face: var(--tone-danger-face);
+  --bevel-light: var(--tone-danger-light);
+  --bevel-dark: var(--tone-danger-dark);
+  --bevel-outline: var(--tone-danger-outline);
+  color: var(--tone-danger-ink);
+}
+
+.btn.btn-danger:hover:not(:disabled) {
+  --bevel-face: var(--tone-danger-face-hover);
+  --bevel-light: var(--tone-danger-light-hover);
+  --bevel-dark: var(--tone-danger-dark-hover);
+}
+
+.btn.btn-danger:active:not(:disabled) {
+  --bevel-face: var(--tone-danger-face-active);
+  --bevel-light: var(--tone-danger-light-active);
+  --bevel-dark: var(--tone-danger-dark-active);
 }
 
 /* ---------- 模组与设置 ---------- */
