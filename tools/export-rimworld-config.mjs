@@ -197,6 +197,9 @@ function parseModMetaXml(xml) {
     dependencies: [...new Set(dependencies)],
     loadAfter: listItems(root, 'loadafter'),
     loadBefore: listItems(root, 'loadbefore'),
+    // forceLoadAfter / forceLoadBefore 是游戏会拒绝加载的硬顺序约束；loadAfter / loadBefore 只是提示。
+    forceLoadAfter: listItems(root, 'forceloadafter'),
+    forceLoadBefore: listItems(root, 'forceloadbefore'),
     publishedFileId: scalarText(root, 'publishedfileid'),
   }
 }
@@ -385,6 +388,8 @@ function readModMetaFromFolder(folder, source, folderName) {
     dependencies: parsed.dependencies,
     loadAfter: parsed.loadAfter,
     loadBefore: parsed.loadBefore,
+    forceLoadAfter: parsed.forceLoadAfter,
+    forceLoadBefore: parsed.forceLoadBefore,
     source,
     folderName,
     folderPath: folder,
@@ -819,6 +824,10 @@ export function buildConfigPackage(options) {
         folderName: null,
         supportedVersions: [],
         dependencies: [],
+        loadAfter: [],
+        loadBefore: [],
+        forceLoadAfter: [],
+        forceLoadBefore: [],
         resolved: false,
         settingsFiles: settingsByPackage.get(key) ?? [],
       }
@@ -837,6 +846,10 @@ export function buildConfigPackage(options) {
       folderName: meta.folderName,
       supportedVersions: meta.supportedVersions,
       dependencies: meta.dependencies,
+      loadAfter: meta.loadAfter ?? [],
+      loadBefore: meta.loadBefore ?? [],
+      forceLoadAfter: meta.forceLoadAfter ?? [],
+      forceLoadBefore: meta.forceLoadBefore ?? [],
       resolved: true,
       settingsFiles: settingsByPackage.get(key.toLowerCase()) ?? [],
     }
@@ -902,12 +915,28 @@ function escapeXmlText(value) {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-/** 只替换 ModsConfig.xml 的 activeMods，保留版本、扩展包与其它字段。 */
-function patchActiveModsXml(originalXml, packageIds) {
-  if (!/<ModsConfigData[\s>]/i.test(originalXml)) {
-    throw new Error('ModsConfig.xml 缺少 ModsConfigData 根节点，无法写回。')
-  }
-  const newline = originalXml.includes('\r\n') ? '\r\n' : '\n'
+// 官方核心与 DLC 的固定相对顺序来自官方 About.xml 的 forceLoadAfter / forceLoadBefore。
+// 普通模组（包括 Harmony）有自己的 About.xml 规则，不能套用官方固定顺序，也不能一起锁死或挪到官方后面。
+const OFFICIAL_FIXED_ORDER = [
+  'ludeon.rimworld',
+  'ludeon.rimworld.royalty',
+  'ludeon.rimworld.ideology',
+  'ludeon.rimworld.biotech',
+  'ludeon.rimworld.anomaly',
+  'ludeon.rimworld.odyssey',
+]
+const OFFICIAL_FIXED_RANK = new Map(OFFICIAL_FIXED_ORDER.map((id, index) => [id, index]))
+const OFFICIAL_PACKAGE_PREFIX = 'ludeon.rimworld'
+
+function isOfficialGamePackageId(key) {
+  return key === OFFICIAL_PACKAGE_PREFIX || key.startsWith(`${OFFICIAL_PACKAGE_PREFIX}.`)
+}
+
+/**
+ * 只调整官方核心与 DLC 彼此之间的相对顺序：按固定顺序回填它们原先占据的位置槽位。
+ * 普通模组保持在原位置不动，避免把官方顺序套用到模组上而打乱用户的模组加载顺序。
+ */
+function normalizeActiveModOrder(packageIds) {
   const unique = []
   const seen = new Set()
   for (const raw of packageIds) {
@@ -917,6 +946,34 @@ function patchActiveModsXml(originalXml, packageIds) {
     seen.add(key)
     unique.push(packageId)
   }
+  const officialSlots = []
+  const officialItems = []
+  unique.forEach((packageId, index) => {
+    const key = packageId.toLowerCase()
+    if (!isOfficialGamePackageId(key)) return
+    officialSlots.push(index)
+    officialItems.push({ packageId, key, index })
+  })
+  if (officialItems.length <= 1) return unique
+  officialItems.sort((a, b) => {
+    const rankA = OFFICIAL_FIXED_RANK.get(a.key) ?? 100 + a.index
+    const rankB = OFFICIAL_FIXED_RANK.get(b.key) ?? 100 + b.index
+    return rankA - rankB || a.index - b.index
+  })
+  const next = [...unique]
+  officialSlots.forEach((slot, i) => {
+    next[slot] = officialItems[i].packageId
+  })
+  return next
+}
+
+/** 只替换 ModsConfig.xml 的 activeMods，保留版本、扩展包与其它字段。 */
+function patchActiveModsXml(originalXml, packageIds) {
+  if (!/<ModsConfigData[\s>]/i.test(originalXml)) {
+    throw new Error('ModsConfig.xml 缺少 ModsConfigData 根节点，无法写回。')
+  }
+  const newline = originalXml.includes('\r\n') ? '\r\n' : '\n'
+  const unique = normalizeActiveModOrder(packageIds)
   const renderBlock = (blockIndent, liIndent) => {
     if (unique.length === 0) return `<activeMods>${newline}${blockIndent}</activeMods>`
     const lines = unique.map((pkg) => `${liIndent}<li>${escapeXmlText(pkg)}</li>`)
@@ -1120,6 +1177,11 @@ function liveModFromMeta(meta, packageId) {
     source: meta?.source || 'unknown',
     folderName: meta?.folderName || null,
     workshopId: meta?.workshopId || null,
+    dependencies: meta?.dependencies ?? [],
+    loadAfter: meta?.loadAfter ?? [],
+    loadBefore: meta?.loadBefore ?? [],
+    forceLoadAfter: meta?.forceLoadAfter ?? [],
+    forceLoadBefore: meta?.forceLoadBefore ?? [],
     resolved: Boolean(meta),
     hasIcon: liveModHasIcon(packageId),
     hasPreview: Boolean(findLiveModPreview(packageId)),
@@ -1196,6 +1258,11 @@ export function launchLiveGame(options = {}) {
   return { started: true, alreadyRunning: false, gameDir, exePath, pid: child.pid ?? null }
 }
 
+/**
+ * 解析模组设置 XML，并为每个节点记录在原文本中的偏移。
+ * 写回设置时按节点偏移只替换叶子节点的文本，不再用正则跨标签匹配。
+ * 结构不合法（标签不匹配 / 未闭合）时直接抛错，调用方应跳过该文件而不是猜测修补。
+ */
 function parseSettingsTree(xml) {
   const root = { name: '#root', text: '', children: [] }
   const stack = [root]
@@ -1228,10 +1295,17 @@ function parseSettingsTree(xml) {
       continue
     }
     const gt = xml.indexOf('>', lt + 1)
-    if (gt === -1) break
+    if (gt === -1) throw new Error('设置 XML 存在未结束的标签')
     const raw = xml.slice(lt + 1, gt)
     if (raw.startsWith('/')) {
-      if (stack.length > 1) stack.pop()
+      const closingName = raw.slice(1).trim().split(/\s+/)[0] || ''
+      const open = stack[stack.length - 1]
+      if (open.name !== closingName) {
+        throw new Error(`设置 XML 标签不匹配：<${open.name}> 与 </${closingName}>`)
+      }
+      stack.pop()
+      open.closeStart = lt
+      open.end = gt + 1
       i = gt + 1
       continue
     }
@@ -1241,11 +1315,23 @@ function parseSettingsTree(xml) {
     const match = /^([^\s/>]+)/.exec(body)
     const name = match ? match[1] : ''
     if (name) {
-      const node = { name, text: '', children: [] }
+      const node = {
+        name,
+        text: '',
+        children: [],
+        start: lt,
+        openEnd: gt + 1,
+        closeStart: -1,
+        end: gt + 1,
+        selfClosing,
+      }
       stack[stack.length - 1].children.push(node)
       if (!selfClosing) stack.push(node)
     }
     i = gt + 1
+  }
+  if (stack.length > 1) {
+    throw new Error(`设置 XML 存在未闭合标签：<${stack[stack.length - 1].name}>`)
   }
   return root
 }
@@ -1271,6 +1357,13 @@ function inferSettingKind(raw) {
   return 'text'
 }
 
+// 运行时缓存与加载进度类字段由游戏自己维护，界面上只展示，不写回。
+const READ_ONLY_MOD_SETTING_KEYS = ['resizedTextureCache', 'loadedTypesByFullNameSinceLastSession']
+
+function isReadOnlyModSettingKey(key) {
+  return key.split('.').some((segment) => READ_ONLY_MOD_SETTING_KEYS.includes(segment))
+}
+
 function flattenSettingsNodes(node, prefix, out) {
   for (const child of node.children) {
     const key = prefix ? `${prefix}.${child.name}` : child.name
@@ -1283,6 +1376,7 @@ function flattenSettingsNodes(node, prefix, out) {
         kind,
         defaultValue: displaySettingValue(raw),
         description: '',
+        ...(isReadOnlyModSettingKey(key) ? { readOnly: true } : {}),
       })
       continue
     }
@@ -1357,22 +1451,57 @@ function attachLiveSettings(mod, settingsByPackage, textInfo) {
   }
 }
 
-function patchSettingsXml(xml, changes) {
-  let next = xml
+function patchSettingsXml(xml, changes, settingDefs = []) {
+  const tree = parseSettingsTree(xml)
+  const root = settingsRootNode(tree)
+  const edits = []
   for (const change of changes) {
-    const tag = change.key.includes('.') ? change.key.slice(change.key.lastIndexOf('.') + 1) : change.key
-    if (!/^[A-Za-z_][\w.-]*$/.test(tag)) continue
-    const pattern = new RegExp(`<${tag}(\\s[^>]*)?>[\\s\\S]*?<\\/${tag}>`)
-    const matches = next.match(new RegExp(`<${tag}(\\s[^>]*)?>[\\s\\S]*?<\\/${tag}>`, 'g')) ?? []
-    if (matches.length !== 1) continue
-    next = next.replace(pattern, `<${tag}>${escapeXmlText(change.diskValue)}</${tag}>`)
+    if (!change || typeof change.key !== 'string') continue
+    if (isReadOnlyModSettingKey(change.key)) continue
+    const segments = change.key.split('.')
+    if (segments.length === 0 || segments.some((segment) => !segment)) continue
+    let parent = root
+    let node = null
+    for (const segment of segments) {
+      const matches = parent.children.filter((child) => child.name === segment)
+      // 同一路径必须唯一：字典里的 keys/values、重复同名节点都不猜。
+      if (matches.length !== 1) {
+        node = null
+        break
+      }
+      node = matches[0]
+      parent = node
+    }
+    if (
+      !node ||
+      node.children.length > 0 ||
+      node.selfClosing ||
+      node.closeStart < 0 ||
+      !/^[A-Za-z_][\w.-]*$/.test(node.name)
+    ) {
+      continue
+    }
+    const def = settingDefs.find((item) => item.key === change.key)
+    const diskValue = change.diskValue ?? diskSettingValue(String(change.value ?? ''), def?.kind)
+    const inner = xml.slice(node.openEnd, node.closeStart)
+    // 只替换纯文本叶子；含样式/注释/CDATA 的节点保持原样。
+    if (inner.includes('<')) continue
+    if (node.text.trim() === diskValue) continue
+    if (def?.kind === 'boolean' && node.text.trim().toLowerCase() === diskValue.toLowerCase()) continue
+    edits.push({ node, replacement: escapeXmlText(diskValue) })
+  }
+  // 叶子节点路径唯一，按偏移从后往前替换，避免前面改动影响后面偏移。
+  edits.sort((a, b) => b.node.openEnd - a.node.openEnd)
+  let next = xml
+  for (const edit of edits) {
+    next = next.slice(0, edit.node.openEnd) + edit.replacement + next.slice(edit.node.closeStart)
   }
   return next
 }
 
 /**
  * 把页面上改过的模组设置写回对应的 Config/Mod_*.xml。
- * 只改能唯一匹配到的叶子节点；列表过长或标签重复时跳过该项。
+ * 只改按完整路径唯一命中的纯文本叶子节点；结构异常、重复节点、字典与列表一律跳过。
  */
 export function writeLiveModSettings(changes, options = {}) {
   if (!Array.isArray(changes)) throw new Error('设置写回需要数组 changes。')
@@ -1410,7 +1539,13 @@ export function writeLiveModSettings(changes, options = {}) {
           }
         })
       if (prepared.length === 0) continue
-      const nextXml = patchSettingsXml(originalXml, prepared)
+      let nextXml
+      try {
+        nextXml = patchSettingsXml(originalXml, prepared, info.settings)
+      } catch {
+        // 原文件结构本身无法解析时保持磁盘文件不变，避免写坏设置。
+        continue
+      }
       if (nextXml === originalXml) continue
       const nextBuffer = hadBom
         ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(nextXml, 'utf8')])
@@ -1494,6 +1629,11 @@ export function buildLiveGameSnapshot(options = {}) {
           source: active.source,
           folderName: active.folderName,
           workshopId: active.workshopId,
+          dependencies: active.dependencies ?? [],
+          loadAfter: active.loadAfter ?? [],
+          loadBefore: active.loadBefore ?? [],
+          forceLoadAfter: active.forceLoadAfter ?? [],
+          forceLoadBefore: active.forceLoadBefore ?? [],
           resolved: active.resolved,
           hasIcon: liveModHasIcon(active.packageId),
           hasPreview: Boolean(findLiveModPreview(active.packageId)),
@@ -1541,18 +1681,28 @@ export function buildLiveGameSnapshot(options = {}) {
   }
 }
 
-/** 把启用列表写回本机 ModsConfig.xml；只改 activeMods。 */
+/** 把启用列表写回本机 ModsConfig.xml；只改 activeMods，并保证官方核心与 DLC 的相对顺序合法。 */
 export function writeLiveActiveMods(packageIds, options = {}) {
+  if (!Array.isArray(packageIds)) throw new Error('启用列表写回需要数组 packageIds。')
   const opts = resolveLiveOptions(options)
   const configPaths = resolveConfigPaths(opts.configDir)
   const modsConfigPath = path.join(configPaths.configDir, 'ModsConfig.xml')
   const originalBuffer = fs.readFileSync(modsConfigPath)
   const hadBom = originalBuffer.length >= 3 && originalBuffer[0] === 0xef && originalBuffer[1] === 0xbb && originalBuffer[2] === 0xbf
   const originalXml = originalBuffer.toString('utf8').replace(/^\uFEFF/, '')
-  const nextXml = patchActiveModsXml(originalXml, packageIds)
-  const nextBuffer = hadBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(nextXml, 'utf8')]) : Buffer.from(nextXml, 'utf8')
-  fs.writeFileSync(modsConfigPath, nextBuffer)
-  return { originalXml: nextXml, activeMods: parseModsConfigXml(nextXml).activeMods, modsConfigPath }
+  const normalizedIds = normalizeActiveModOrder(packageIds)
+  const nextXml = patchActiveModsXml(originalXml, normalizedIds)
+  if (nextXml !== originalXml) {
+    const nextBuffer = hadBom
+      ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(nextXml, 'utf8')])
+      : Buffer.from(nextXml, 'utf8')
+    fs.writeFileSync(modsConfigPath, nextBuffer)
+  }
+  return {
+    originalXml: nextXml,
+    activeMods: parseModsConfigXml(nextXml).activeMods,
+    modsConfigPath,
+  }
 }
 
 function defaultOutputPath() {

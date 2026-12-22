@@ -1012,6 +1012,39 @@ button {
   white-space: nowrap;
 }
 
+/* 组合菜单的每一行：左侧切换主按钮，右侧独立的重命名按钮。 */
+.quick-menu-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.quick-menu-row .quick-menu-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.quick-menu-rename {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-sm);
+  padding: 0 8px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-2) var(--ease-standard),
+    color var(--dur-2) var(--ease-standard);
+}
+
+.quick-menu-rename:hover,
+.quick-menu-rename:focus-visible {
+  background: var(--accent-soft);
+  color: #f0d79c;
+}
+
 .main {
   min-width: 0;
   min-height: 0;
@@ -3826,6 +3859,10 @@ button {
   50% {
     box-shadow: 0 0 0 8px rgba(240, 210, 122, 0.08);
   }
+}
+
+.voice-stop-btn {
+  align-self: center;
 }
 
 .mic-icon {

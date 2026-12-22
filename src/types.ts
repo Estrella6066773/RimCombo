@@ -96,6 +96,12 @@ export interface ModInfo {
   isTranslation?: boolean
   /** 当该模组是翻译模组时，本次解析匹配到的目标模组。 */
   translationTargets?: TranslationTarget[]
+  /**
+   * About.xml 的强制加载顺序约束（forceLoadAfter / forceLoadBefore）。
+   * 官方核心与 DLC 用它固定彼此顺序，普通模组也可能声明；loadAfter / loadBefore 只是提示性规则，不在这里。
+   */
+  forceLoadAfter?: string[]
+  forceLoadBefore?: string[]
 }
 
 /**

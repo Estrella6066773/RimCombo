@@ -22,7 +22,7 @@ import {
   settingKey,
 } from './data'
 import { DeveloperWorkspace, type DevModuleKey } from './DeveloperPages'
-import { DeleteComboDialog, DirtyPromptDialog, SaveComboDialog, SwitchPreviewDialog } from './Dialogs'
+import { DeleteComboDialog, DirtyPromptDialog, RenameComboDialog, SaveComboDialog, SwitchPreviewDialog } from './Dialogs'
 import { ModIcon, PlatformBadge, PlatformIcon } from './icons'
 import {
   displayModImageIsPreview,
@@ -99,6 +99,8 @@ import {
   layoutFromEnabled,
   modNodeKey,
   moveNodeByDelta,
+  normalizeLoadOrder,
+  officialRankByModId,
   pruneLayout,
   removeGroupFromLayout,
   removeModFromLayout,
@@ -128,6 +130,7 @@ type ModalState =
   | { type: 'preview'; combo: Combo }
   | { type: 'dirty'; combo: Combo; via: 'gui' | 'voice' }
   | { type: 'delete-combo'; combo: Combo }
+  | { type: 'rename-combo'; combo: Combo }
   | { type: 'path' }
   | { type: 'import' }
   | null
@@ -506,6 +509,7 @@ function AppShell({
   const currentConfig = config
   const activeCombo = combos.find((c) => c.id === activeComboId) ?? null
   const modById: Record<string, ModInfo> = Object.fromEntries(mods.map((m) => [m.id, m]))
+  const officialOrderRanks = officialRankByModId(mods)
   /** 「未启用」列的当前可见分组布局：过滤掉已启用 / 未知模组，空组自动移除。 */
   const disabledLayoutView = normalizeDisabledLayout(disabledLayout, config.enabled, mods)
   // 模组管理只控制与当前工作区关联的模组：演示工作区只列内置演示模组，
@@ -567,7 +571,7 @@ function AppShell({
 
   // ---- 编辑当前配置（任何编辑都会标记为未保存，并清除可撤销记录） ----
   function updateCurrentConfig(updater: (c: ConfigState) => ConfigState) {
-    setConfig((prev) => updater(prev))
+    setConfig((prev) => normalizeLoadOrder(updater(prev), mods))
     setDirty(true)
     setUndo(null)
     setFeedback(null)
@@ -602,6 +606,8 @@ function AppShell({
   /** 在分组树内把某个节点（模组或分组）与同级相邻节点交换位置。 */
   function moveLayoutNode(col: 'enabled' | 'disabled', key: string, delta: -1 | 1) {
     if (col === 'enabled') {
+      const modId = key.startsWith('mod:') ? key.slice('mod:'.length) : null
+      if (modId && officialOrderRanks.has(modId)) return
       updateCurrentConfig((c) => {
         const layout = layoutOfConfig(c)
         const next = moveNodeByDelta(layout, key, delta)
@@ -622,6 +628,7 @@ function AppShell({
     anchorKey: string | null,
     side: 'before' | 'after',
   ) {
+    if (officialOrderRanks.has(modId)) return
     if (anchorKey === modNodeKey(modId)) return
     const wasEnabled = config.enabled.includes(modId)
     const layout = layoutOfConfig(config)
@@ -642,6 +649,7 @@ function AppShell({
     anchorKey: string | null,
     side: 'before' | 'after',
   ) {
+    if (officialOrderRanks.has(modId)) return
     if (anchorKey === modNodeKey(modId)) return
     const wasEnabled = config.enabled.includes(modId)
     const layout = disabledLayoutView
@@ -936,13 +944,6 @@ function AppShell({
       settings,
       layout: layoutFromEnabled(enabled),
     }
-    const currentCombo: Combo = {
-      id: 'local-current',
-      name: copy.localCurrentCombo,
-      note: session.version ? copy.gameVersionNote(session.version) : copy.readFromCurrentConfig,
-      updatedAt: nowLabel(),
-      config: baseConfig,
-    }
     setLocalCombosHydrated(false)
     let savedCombos: Combo[] = []
     let library = localMods
@@ -959,6 +960,19 @@ function AppShell({
         canUndo: false,
       })
     }
+    // 接入本机数据时按实际规则整理顺序：官方保持固定相对顺序，普通模组只服从各自的强制约束。
+    const normalizedBaseConfig = normalizeLoadOrder(baseConfig, library)
+    const normalizedSavedCombos = savedCombos.map((combo) => ({
+      ...combo,
+      config: normalizeLoadOrder(combo.config, library),
+    }))
+    const currentCombo: Combo = {
+      id: 'local-current',
+      name: copy.localCurrentCombo,
+      note: session.version ? copy.gameVersionNote(session.version) : copy.readFromCurrentConfig,
+      updatedAt: nowLabel(),
+      config: normalizedBaseConfig,
+    }
     const localInstall: Install = {
       id: 'install-local',
       platform: session.gameDir ? 'steam' : 'manual',
@@ -969,8 +983,8 @@ function AppShell({
     setRawLocalFolders((prev) => mergeRawFolders(prev, session.rawFolders))
     setLiveModIconUrls(library, imageMode)
     setMods(library)
-    setCombos([currentCombo, ...savedCombos])
-    setConfig(cloneConfig(baseConfig))
+    setCombos([currentCombo, ...normalizedSavedCombos])
+    setConfig(cloneConfig(normalizedBaseConfig))
     setActiveComboId(currentCombo.id)
     setDirty(false)
     setUndo(null)
@@ -1126,10 +1140,13 @@ function AppShell({
 
   // ---- 保存组合（新建或覆盖已有组合） ----
   async function handleSaveCombo(name: string, overwriteId?: string) {
-    const ok = await writeLocalActiveMods(currentConfig.enabled)
+    // 写回前再按加载规则整理一次，避免旧组合或历史状态把非法顺序写进 ModsConfig.xml。
+    const configToSave = normalizeLoadOrder(currentConfig, mods)
+    const ok = await writeLocalActiveMods(configToSave.enabled)
     if (!ok) return
-    const settingsOk = await writeLocalModSettings(currentConfig)
+    const settingsOk = await writeLocalModSettings(configToSave)
     if (!settingsOk) return
+    if (configToSave !== currentConfig) setConfig(cloneConfig(configToSave))
     const writeNote = localGame ? copy.wroteLocalFile(MODS_CONFIG_FILE_NAME) : ''
     const overwriteTarget = overwriteId ? combos.find((c) => c.id === overwriteId) : null
     const returnTo = modal?.type === 'save' ? modal.returnTo : undefined
@@ -1138,7 +1155,7 @@ function AppShell({
       setCombos((prev) =>
         prev.map((c) =>
           c.id === overwriteTarget.id
-            ? { ...c, config: cloneConfig(currentConfig), updatedAt: nowLabel() }
+            ? { ...c, config: cloneConfig(configToSave), updatedAt: nowLabel() }
             : c,
         ),
       )
@@ -1161,7 +1178,7 @@ function AppShell({
       name,
       note: copy.savedFromCurrent,
       updatedAt: nowLabel(),
-      config: cloneConfig(currentConfig),
+      config: cloneConfig(configToSave),
     }
     setCombos((prev) => [...prev, newCombo])
     setActiveComboId(newCombo.id)
@@ -1195,10 +1212,38 @@ function AppShell({
       name,
       note: copy.copiedFromCombo(sourceName),
       updatedAt: nowLabel(),
-      config: cloneConfig(combo.config),
+      config: cloneConfig(normalizeLoadOrder(combo.config, mods)),
     }
     setCombos((prev) => [...prev, newCombo])
     setFeedback({ message: copy.copiedCombo(name), canUndo: false })
+  }
+
+  /** 重命名已保存组合（local-current 不可重命名）；配置内容保持不变。 */
+  function handleRenameCombo(combo: Combo, newName: string) {
+    if (combo.id === 'local-current') return
+    const trimmed = newName.trim()
+    if (!trimmed || trimmed === combo.name) {
+      setModal(null)
+      return
+    }
+    const duplicate = combos.some(
+      (c) =>
+        c.id !== combo.id &&
+        (c.id === 'local-current' ? copy.localCurrentCombo : c.name).trim().toLowerCase() ===
+          trimmed.toLowerCase(),
+    )
+    if (duplicate) {
+      setFeedback({ message: copy.comboNameDuplicate, canUndo: false })
+      setModal(null)
+      return
+    }
+    setCombos((prev) =>
+      prev.map((c) =>
+        c.id === combo.id ? { ...c, name: trimmed, updatedAt: nowLabel() } : c,
+      ),
+    )
+    setModal(null)
+    setFeedback({ message: copy.renamedCombo(combo.name, trimmed), canUndo: false })
   }
 
   /**
@@ -1221,9 +1266,10 @@ function AppShell({
 
   // ---- 应用切换 / 撤销 ----
   async function applySwitch(combo: Combo) {
-    const ok = await writeLocalActiveMods(combo.config.enabled)
+    const nextConfig = normalizeLoadOrder(combo.config, mods)
+    const ok = await writeLocalActiveMods(nextConfig.enabled)
     if (!ok) return
-    const settingsOk = await writeLocalModSettings(combo.config)
+    const settingsOk = await writeLocalModSettings(nextConfig)
     if (!settingsOk) return
     setUndo({
       kind: 'combo',
@@ -1231,7 +1277,12 @@ function AppShell({
       activeComboId,
       dirty,
     })
-    setConfig(cloneConfig(combo.config))
+    if (nextConfig !== combo.config) {
+      setCombos((prev) =>
+        prev.map((c) => (c.id === combo.id ? { ...c, config: cloneConfig(nextConfig) } : c)),
+      )
+    }
+    setConfig(cloneConfig(nextConfig))
     setActiveComboId(combo.id)
     setDirty(false)
     setModal(null)
@@ -1248,11 +1299,12 @@ function AppShell({
   async function handleUndo() {
     if (!undo) return
     const u = undo
-    const ok = await writeLocalActiveMods(u.config.enabled)
+    const nextConfig = normalizeLoadOrder(u.config, mods)
+    const ok = await writeLocalActiveMods(nextConfig.enabled)
     if (!ok) return
-    const settingsOk = await writeLocalModSettings(u.config)
+    const settingsOk = await writeLocalModSettings(nextConfig)
     if (!settingsOk) return
-    setConfig(cloneConfig(u.config))
+    setConfig(cloneConfig(nextConfig))
     setActiveComboId(u.activeComboId)
     setDirty(u.dirty)
     setUndo(null)
@@ -1522,10 +1574,16 @@ function AppShell({
           setMods(result.mods)
           setLiveModIconUrls(result.mods, imageMode)
           setLocalGame(result.session)
-          setConfig((prev) => ({
-            ...prev,
-            enabled: prev.enabled.filter((id) => enabledIds.has(id)),
-          }))
+          setConfig((prev) => {
+            const enabledKept = prev.enabled.filter((id) => enabledIds.has(id))
+            const keptSet = new Set(enabledKept)
+            const next: ConfigState = {
+              ...prev,
+              enabled: enabledKept,
+              ...(prev.layout ? { layout: pruneLayout(prev.layout, (id) => keptSet.has(id)) } : {}),
+            }
+            return normalizeLoadOrder(next, result.mods)
+          })
           setFeedback({
             message: copy.refreshedMods(result.mods.length, config.enabled.length),
             canUndo: false,
@@ -1564,6 +1622,7 @@ function AppShell({
       }
       const nextMods = [...map.values()]
       setMods(nextMods)
+      setConfig((prev) => normalizeLoadOrder(prev, nextMods))
       setRefreshingMods(false)
       setFeedback({
         message: copy.refreshedMods(nextMods.length, config.enabled.length),
@@ -1591,9 +1650,10 @@ function AppShell({
       return
     }
     void (async () => {
-      const ok = await writeLocalActiveMods(config.enabled)
+      const launchConfig = normalizeLoadOrder(config, mods)
+      const ok = await writeLocalActiveMods(launchConfig.enabled)
       if (!ok) return
-      const settingsOk = await writeLocalModSettings(config)
+      const settingsOk = await writeLocalModSettings(launchConfig)
       if (!settingsOk) return
       try {
         const result = await launchGameViaDevServer(localGame.gameDir || install.path, uiLanguage)
@@ -1865,6 +1925,7 @@ function AppShell({
               imageMode={imageMode}
               onStartSwitch={startSwitchFromGui}
               onCopyCombo={handleCopyCombo}
+              onRequestRenameCombo={(combo) => setModal({ type: 'rename-combo', combo })}
               onRequestDeleteCombo={(combo) => setModal({ type: 'delete-combo', combo })}
               onSaveClick={() => setModal({ type: 'save' })}
               onVoiceClick={() => setVoiceOpen(true)}
@@ -1900,6 +1961,7 @@ function AppShell({
               }}
               onRefreshMods={handleRefreshMods}
               onStartSwitch={startSwitchFromGui}
+              onRequestRenameCombo={(combo) => setModal({ type: 'rename-combo', combo })}
               onGoCombos={() => setPage('combos')}
               onFeedback={(message) => setFeedback({ message, canUndo: false })}
               imageMode={imageMode}
@@ -2014,6 +2076,17 @@ function AppShell({
           onConfirm={() => handleDeleteCombo(shownModal.combo)}
         />
       )}
+      {modalPresence.mounted && shownModal?.type === 'rename-combo' && (
+        <RenameComboDialog
+          combo={shownModal.combo}
+          existingNames={combos
+            .filter((c) => c.id !== shownModal.combo.id)
+            .map((c) => (c.id === 'local-current' ? copy.localCurrentCombo : c.name))}
+          closing={modalPresence.closing}
+          onCancel={() => setModal(null)}
+          onConfirm={(newName) => handleRenameCombo(shownModal.combo, newName)}
+        />
+      )}
       {modalPresence.mounted && shownModal?.type === 'path' && (
         <PathDialog
           installs={installs}
@@ -2061,6 +2134,7 @@ function CombosPage({
   imageMode,
   onStartSwitch,
   onCopyCombo,
+  onRequestRenameCombo,
   onRequestDeleteCombo,
   onSaveClick,
   onVoiceClick,
@@ -2074,6 +2148,7 @@ function CombosPage({
   imageMode: ModImageMode
   onStartSwitch: (combo: Combo) => void
   onCopyCombo: (combo: Combo) => void
+  onRequestRenameCombo: (combo: Combo) => void
   onRequestDeleteCombo: (combo: Combo) => void
   onSaveClick: () => void
   onVoiceClick: () => void
@@ -2169,7 +2244,7 @@ function CombosPage({
                     disabled={isDisabled}
                     onClick={() => onStartSwitch(c)}
                   >
-                    {isActive ? (dirty ? copy.restoreCombo : copy.inUse) : copy.switchToCombo}
+                    {isActive ? (dirty ? copy.restoreCombo : copy.comboEnabled) : copy.switchToCombo}
                   </button>
                   <button
                     type="button"
@@ -2180,6 +2255,17 @@ function CombosPage({
                   >
                     {copy.copyCombo}
                   </button>
+                  {c.id !== 'local-current' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      title={copy.renameCombo}
+                      aria-label={`${copy.renameCombo} ${comboName}`}
+                      onClick={() => onRequestRenameCombo(c)}
+                    >
+                      {copy.renameCombo}
+                    </button>
+                  )}
                   {c.id !== 'local-current' && (
                     <button
                       type="button"
@@ -2269,6 +2355,7 @@ function ModsPage({
   onOpenImport,
   onRefreshMods,
   onStartSwitch,
+  onRequestRenameCombo,
   onGoCombos,
   onFeedback,
   imageMode,
@@ -2303,6 +2390,7 @@ function ModsPage({
   onOpenImport: () => void
   onRefreshMods: () => void
   onStartSwitch: (combo: Combo) => void
+  onRequestRenameCombo: (combo: Combo) => void
   onGoCombos: () => void
   onFeedback: (message: string) => void
   imageMode: ModImageMode
@@ -2310,6 +2398,8 @@ function ModsPage({
   const copy = useUiCopy()
   const language = useUiLanguage()
   const byId = Object.fromEntries(mods.map((m) => [m.id, m]))
+  // 仅官方核心与 DLC 的加载顺序固定；普通模组（包括 Harmony）按各自 About.xml 的规则自由排列。
+  const orderRanks = officialRankByModId(mods)
   const enabledIds = flattenLayout(layout).filter((id) => byId[id])
   const disabledIds = flattenLayout(disabledLayout).filter((id) => byId[id])
   const enabledOrderIndex = new Map(enabledIds.map((id, index) => [id, index]))
@@ -2500,6 +2590,11 @@ function ModsPage({
       e.preventDefault()
       return
     }
+    // 仅官方核心与 DLC 的加载顺序固定；普通模组（包括 Harmony）允许按需拖动。
+    if (orderRanks.has(id)) {
+      e.preventDefault()
+      return
+    }
     setDrag({ id, from })
     setDrop(null)
     setHoverTip(null)
@@ -2621,6 +2716,7 @@ function ModsPage({
     const mod = byId[id]
     if (!mod) return null
     const isEnabled = col === 'enabled'
+    const isOfficial = orderRanks.has(id)
     const isDragging = drag?.id === id
     const dropKey = modNodeKey(id)
     const activeDrop =
@@ -2664,8 +2760,8 @@ function ModsPage({
           isDragging ? 'is-dragging' : ''
         } ${dropBefore ? 'drop-before' : ''} ${dropAfter ? 'drop-after' : ''} ${
           dropGroup ? 'drop-group' : ''
-        }${mod.previewUrl ? ' has-preview' : ''}`}
-        draggable
+        }${mod.previewUrl ? ' has-preview' : ''}${isOfficial ? ' is-order-locked' : ''}`}
+        draggable={!isOfficial}
         aria-posinset={siblingIndex + 1}
         aria-setsize={siblingCount}
         onDragStart={(e) => handleDragStart(e, id, col)}
@@ -2789,8 +2885,9 @@ function ModsPage({
               setSettingsModId(id)
             }}
             isEnabled={isEnabled}
-            canMoveUp={siblingIndex > 0}
-            canMoveDown={siblingIndex < siblingCount - 1}
+            orderLocked={isOfficial}
+            canMoveUp={!isOfficial && siblingIndex > 0}
+            canMoveDown={!isOfficial && siblingIndex < siblingCount - 1}
             onMoveUp={() => onMoveNode(col, dropKey, -1)}
             onMoveDown={() => onMoveNode(col, dropKey, 1)}
             onToggle={() => onToggle(id)}
@@ -2802,6 +2899,12 @@ function ModsPage({
 
   type ModGroupNode = Extract<ModLayoutNode, { kind: 'group' }>
 
+  function groupContainsOfficial(nodes: ModLayoutNode[]): boolean {
+    return nodes.some((node) =>
+      node.kind === 'mod' ? orderRanks.has(node.id) : groupContainsOfficial(node.children),
+    )
+  }
+
   function renderGroup(
     group: ModGroupNode,
     col: ModColumn,
@@ -2811,6 +2914,7 @@ function ModsPage({
     const key = groupNodeKey(group.id)
     const collapsed = collapsedGroups.has(group.id)
     const childIds = flattenLayout(group.children)
+    const groupOrderLocked = col === 'enabled' && groupContainsOfficial(group.children)
     let orderText = ''
     if (col === 'enabled') {
       const childOrders = childIds
@@ -2871,9 +2975,9 @@ function ModsPage({
             <button
               type="button"
               className="btn btn-small"
-              disabled={siblingIndex === 0}
+              disabled={groupOrderLocked || siblingIndex === 0}
               aria-label={copy.moveNamedGroupUp(group.name || copy.unnamedGroup)}
-              title={copy.moveGroupUp}
+              title={groupOrderLocked ? copy.officialOrderLocked : copy.moveGroupUp}
               onClick={() => onMoveNode(col, key, -1)}
             >
               ↑
@@ -2881,9 +2985,9 @@ function ModsPage({
             <button
               type="button"
               className="btn btn-small"
-              disabled={siblingIndex === siblingCount - 1}
+              disabled={groupOrderLocked || siblingIndex === siblingCount - 1}
               aria-label={copy.moveNamedGroupDown(group.name || copy.unnamedGroup)}
-              title={copy.moveGroupDown}
+              title={groupOrderLocked ? copy.officialOrderLocked : copy.moveGroupDown}
               onClick={() => onMoveNode(col, key, 1)}
             >
               ↓
@@ -3050,24 +3154,41 @@ function ModsPage({
               >
                 {combos.map((c) => {
                   const isActive = c.id === activeComboId
+                  const comboName = c.id === 'local-current' ? copy.localCurrentCombo : c.name
                   return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      role="menuitem"
-                      className={`quick-menu-item ${isActive ? 'is-active' : ''}`}
-                      onClick={() => {
-                        setComboMenuOpen(false)
-                        if (isActive && !dirty) return
-                        onStartSwitch(c)
-                      }}
-                    >
-                      <span className="quick-menu-name">
-                        {c.id === 'local-current' ? copy.localCurrentCombo : c.name}
-                        {isActive && <span className="quick-menu-tag">{copy.current}</span>}
-                      </span>
-                      <span className="quick-menu-sub">{copy.modCountShort(c.config.enabled.length)}</span>
-                    </button>
+                    <div key={c.id} className="quick-menu-row" role="none">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`quick-menu-item ${isActive ? 'is-active' : ''}`}
+                        onClick={() => {
+                          setComboMenuOpen(false)
+                          if (isActive && !dirty) return
+                          onStartSwitch(c)
+                        }}
+                      >
+                        <span className="quick-menu-name">
+                          {comboName}
+                          {isActive && <span className="quick-menu-tag">{copy.current}</span>}
+                        </span>
+                        <span className="quick-menu-sub">{copy.modCountShort(c.config.enabled.length)}</span>
+                      </button>
+                      {c.id !== 'local-current' && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="quick-menu-rename"
+                          title={copy.renameCombo}
+                          aria-label={`${copy.renameCombo} ${comboName}`}
+                          onClick={() => {
+                            setComboMenuOpen(false)
+                            onRequestRenameCombo(c)
+                          }}
+                        >
+                          {copy.renameCombo}
+                        </button>
+                      )}
+                    </div>
                   )
                 })}
                 <button
@@ -3141,6 +3262,7 @@ function ModCardControls({
   scheduleHideHoverTip,
   onOpenSettings,
   isEnabled,
+  orderLocked,
   canMoveUp,
   canMoveDown,
   onMoveUp,
@@ -3154,6 +3276,8 @@ function ModCardControls({
   scheduleHideHoverTip: () => void
   onOpenSettings: () => void
   isEnabled: boolean
+  /** 仅官方核心与 DLC 的顺序固定，禁用移动按钮。 */
+  orderLocked: boolean
   canMoveUp: boolean
   canMoveDown: boolean
   onMoveUp: () => void
@@ -3161,6 +3285,7 @@ function ModCardControls({
   onToggle: () => void
 }) {
   const copy = useUiCopy()
+  const moveLocked = orderLocked
   return (
     <div className="mod-controls">
       <ModSettingsSection
@@ -3175,7 +3300,8 @@ function ModCardControls({
         <button
           type="button"
           className="btn btn-small"
-          disabled={!canMoveUp}
+          disabled={moveLocked || !canMoveUp}
+          title={moveLocked ? copy.officialOrderLocked : undefined}
           aria-label={copy.moveNamedModUp(mod.name)}
           onClick={onMoveUp}
         >
@@ -3184,7 +3310,8 @@ function ModCardControls({
         <button
           type="button"
           className="btn btn-small"
-          disabled={!canMoveDown}
+          disabled={moveLocked || !canMoveDown}
+          title={moveLocked ? copy.officialOrderLocked : undefined}
           aria-label={copy.moveNamedModDown(mod.name)}
           onClick={onMoveDown}
         >

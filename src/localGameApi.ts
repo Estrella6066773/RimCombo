@@ -45,6 +45,8 @@ interface LiveModRecord {
   isTranslation?: boolean
   translations?: TranslationSource[]
   translationTargets?: TranslationTarget[]
+  forceLoadAfter?: string[]
+  forceLoadBefore?: string[]
 }
 
 interface LiveGameSnapshot {
@@ -75,6 +77,8 @@ function toModInfo(record: LiveModRecord, language: string): ModInfo {
     isTranslation: record.isTranslation || undefined,
     translations: record.translations?.length ? record.translations : undefined,
     translationTargets: record.translationTargets?.length ? record.translationTargets : undefined,
+    forceLoadAfter: record.forceLoadAfter?.length ? record.forceLoadAfter : undefined,
+    forceLoadBefore: record.forceLoadBefore?.length ? record.forceLoadBefore : undefined,
     settingsNote:
       (record.settings?.length ?? 0) > 0
         ? undefined

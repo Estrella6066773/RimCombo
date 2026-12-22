@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   commandUtterance,
   computeDiff,
@@ -21,9 +21,14 @@ import type { ModImageMode } from './liveModIcons'
 import { useUiCopy, useUiLanguage } from './uiLanguage'
 import type { Combo, ConfigState, ModInfo } from './types'
 
+/** 原型未接真实语音识别：聆听超过该时长没有收到结果就自动停止，避免界面一直停在「正在听」。 */
+const LISTENING_TIMEOUT_MS = 30_000
+
 type Phase =
   | 'idle'
   | 'listening'
+  | 'stopped'
+  | 'timed-out'
   | 'matched'
   | 'ambiguous'
   | 'no-match'
@@ -184,6 +189,35 @@ export function VoicePanel({
     clearResult()
     setPhase('listening')
   }
+
+  /** 主动停止聆听：清掉已经展开的结果区，不改当前配置，等待用户重新开始或由巫师提交识别结果。 */
+  function stopListening() {
+    clearResult()
+    setPhase('stopped')
+  }
+
+  // 聆听态支持按 Esc 停止聆听；其他阶段不抢 Esc，避免和弹窗 / 面板关闭逻辑冲突。
+  useEffect(() => {
+    if (closing || phase !== 'listening') return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      clearResult()
+      setPhase('stopped')
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [phase, closing])
+
+  // 超时回落：聆听态持续一段时间没有识别结果时自动停止，避免「正在听」永久停留。
+  useEffect(() => {
+    if (phase !== 'listening') return
+    const timer = window.setTimeout(() => {
+      clearResult()
+      setPhase('timed-out')
+    }, LISTENING_TIMEOUT_MS)
+    return () => window.clearTimeout(timer)
+  }, [phase])
 
   /** 点选歧义候选：生成规范说法重新提交，复用同一套校验与预览。 */
   function chooseCandidate(name: string) {
@@ -467,15 +501,21 @@ export function VoicePanel({
           <button
             type="button"
             className={`mic-btn ${phase === 'listening' ? 'is-listening' : ''}`}
-            onClick={startListening}
-            aria-label={phase === 'listening' ? copy.listening : copy.startTalking}
+            onClick={phase === 'listening' ? stopListening : startListening}
+            aria-pressed={phase === 'listening'}
+            aria-label={phase === 'listening' ? copy.stopListening : copy.startTalking}
           >
             <span className="mic-icon" aria-hidden>
               🎙
             </span>
             <span>{phase === 'listening' ? copy.listeningEllipsis : copy.startTalking}</span>
           </button>
-          {lastHeard && phase !== 'idle' && (
+          {phase === 'listening' && (
+            <button type="button" className="btn btn-small voice-stop-btn" onClick={stopListening}>
+              {copy.stopListening}
+            </button>
+          )}
+          {lastHeard && phase !== 'idle' && phase !== 'stopped' && phase !== 'timed-out' && (
             <p className="voice-heard">
               {copy.heardResult}
               <strong>{lastHeard}</strong>
@@ -488,10 +528,18 @@ export function VoicePanel({
           durationMs={MOTION.dur3}
           className="voice-result"
           role={
-            phase === 'matched' || phase === 'listening' || phase === 'idle' ? undefined : 'alert'
+            phase === 'matched' ||
+            phase === 'listening' ||
+            phase === 'idle' ||
+            phase === 'stopped' ||
+            phase === 'timed-out'
+              ? undefined
+              : 'alert'
           }
         >
           {phase === 'listening' && <p>{copy.listeningWizard}</p>}
+          {phase === 'stopped' && <p className="muted">{copy.listeningStopped}</p>}
+          {phase === 'timed-out' && <p className="muted">{copy.listeningTimeout}</p>}
 
           {phase === 'matched' && pending && renderPending(pending)}
 

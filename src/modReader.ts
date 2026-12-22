@@ -100,6 +100,8 @@ interface AboutInfo {
   loadAfter: string[]
   modDependencies: string[]
   loadBefore: string[]
+  forceLoadAfter: string[]
+  forceLoadBefore: string[]
 }
 
 interface CsField {
@@ -299,6 +301,8 @@ function parseAboutInfo(files: ModFile[], folderName: string, language = '简体
     loadAfter: [],
     modDependencies: [],
     loadBefore: [],
+    forceLoadAfter: [],
+    forceLoadBefore: [],
   })
   if (!aboutFile) return fallback(copy.aboutMissingFolderName)
   const doc = parseXml(aboutFile.text)
@@ -317,6 +321,9 @@ function parseAboutInfo(files: ModFile[], folderName: string, language = '简体
     loadAfter: childListText(root, 'loadAfter'),
     modDependencies: childPackageList(root, 'modDependencies'),
     loadBefore: childListText(root, 'loadBefore'),
+    // forceLoadAfter / forceLoadBefore 是游戏的硬顺序约束；loadAfter / loadBefore 只是提示。
+    forceLoadAfter: childListText(root, 'forceLoadAfter'),
+    forceLoadBefore: childListText(root, 'forceLoadBefore'),
   }
 }
 
@@ -1339,6 +1346,8 @@ function buildModFromPrepared(
     settingsSource: isTranslationMod ? undefined : sourceLabel || undefined,
     source: /^\d+$/.test(prep.folderName) ? 'workshop' : 'local',
     packageId: about.packageId || undefined,
+    forceLoadAfter: about.forceLoadAfter.length > 0 ? about.forceLoadAfter : undefined,
+    forceLoadBefore: about.forceLoadBefore.length > 0 ? about.forceLoadBefore : undefined,
     folderName: prep.folderName,
     workshopId: /^\d+$/.test(prep.folderName) ? prep.folderName : undefined,
     importedFrom: prep.folderName,

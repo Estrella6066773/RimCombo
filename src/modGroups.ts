@@ -2,10 +2,160 @@
 // 约定：layout 是一列的分组树；「已启用」的 enabled 仍是平铺的加载顺序。
 // 分组只能包含连续排列的项；组内可嵌套组；移除组时子项提升到父级原位。
 
-import type { ConfigState, ModLayoutNode } from './types'
+import type { ConfigState, ModInfo, ModLayoutNode } from './types'
 
 export const modNodeKey = (modId: string) => `mod:${modId}`
 export const groupNodeKey = (groupId: string) => `group:${groupId}`
+
+// 官方核心与 DLC 的固定相对顺序来自官方 About.xml 的 forceLoadAfter / forceLoadBefore。
+// 普通模组的顺序规则由各自的 About.xml 决定：只有 forceLoadAfter / forceLoadBefore 是游戏会拒绝加载的硬约束，
+// loadAfter / loadBefore 只是提示性规则，不能套用官方内容的固定顺序，也不能擅自重排普通模组。
+const OFFICIAL_FIXED_ORDER = [
+  'ludeon.rimworld',
+  'ludeon.rimworld.royalty',
+  'ludeon.rimworld.ideology',
+  'ludeon.rimworld.biotech',
+  'ludeon.rimworld.anomaly',
+  'ludeon.rimworld.odyssey',
+]
+const OFFICIAL_FIXED_RANK = new Map(OFFICIAL_FIXED_ORDER.map((id, index) => [id, index]))
+const OFFICIAL_PACKAGE_PREFIX = 'ludeon.rimworld'
+
+function isOfficialPackageKey(key: string): boolean {
+  return key === OFFICIAL_PACKAGE_PREFIX || key.startsWith(`${OFFICIAL_PACKAGE_PREFIX}.`)
+}
+
+/**
+ * 按模组列表算出官方内容（Core 与 DLC）的固定顺序分。
+ * 普通模组（包括 Harmony）不在表内，它们的顺序由各自 About.xml 的约束决定。
+ */
+export function officialRankByModId(mods: ModInfo[]): Map<string, number> {
+  const ranks = new Map<string, number>()
+  mods.forEach((mod, index) => {
+    const idKey = mod.id.toLowerCase()
+    const packageKey = (mod.packageId ?? '').toLowerCase()
+    const official =
+      mod.source === 'official' || isOfficialPackageKey(packageKey) || isOfficialPackageKey(idKey)
+    if (!official) return
+    const knownRank = OFFICIAL_FIXED_RANK.get(packageKey) ?? OFFICIAL_FIXED_RANK.get(idKey)
+    // 未列出的官方内容仍参与官方相对顺序锁定，并保持原有相对顺序。
+    ranks.set(mod.id, knownRank ?? 100 + index)
+  })
+  return ranks
+}
+
+/** 重新给已有布局的叶子按新顺序填 id，保留分组层级与组名；叶子数与顺序长度不一致时返回 null。 */
+function relabelLayoutLeaves(nodes: ModLayoutNode[], orderedIds: string[]): ModLayoutNode[] | null {
+  let cursor = 0
+  const walk = (list: ModLayoutNode[]): ModLayoutNode[] =>
+    list.map((node) => {
+      if (node.kind === 'mod') {
+        const id = orderedIds[cursor]
+        cursor += 1
+        return id ? { kind: 'mod' as const, id } : node
+      }
+      return { ...node, children: walk(node.children) }
+    })
+  const next = walk(nodes)
+  return cursor === orderedIds.length ? next : null
+}
+
+/**
+ * 按游戏的加载顺序规则整理启用列表：
+ * - 官方核心与 DLC 保持固定相对顺序（官方元数据缺失时也按内置顺序兜底）；
+ * - 所有启用模组声明的 forceLoadAfter / forceLoadBefore 作为硬约束强制满足；
+ * - loadAfter / loadBefore 与 modDependencies 不在排序里强行处理，避免改动用户原有顺序。
+ * 已经是合法顺序时原样返回同一个对象；有变化时用稳定拓扑排序，尽量保持原有相对顺序。
+ */
+export function normalizeLoadOrder(config: ConfigState, mods: ModInfo[]): ConfigState {
+  const enabled = config.enabled
+  if (enabled.length <= 1) return config
+  const byId = new Map(mods.map((mod) => [mod.id, mod]))
+  const officialRanks = officialRankByModId(mods)
+  const orderIndex = new Map(enabled.map((id, index) => [id, index]))
+
+  // 按 Package ID 定位启用项；缺失元数据的占位项用自身 id 兜底。
+  const idByPackage = new Map<string, string>()
+  for (const id of enabled) {
+    const mod = byId.get(id)
+    for (const key of [mod?.packageId, id]) {
+      if (!key) continue
+      const lower = key.toLowerCase()
+      if (!idByPackage.has(lower)) idByPackage.set(lower, id)
+    }
+  }
+
+  const successors = new Map<string, Set<string>>()
+  const indegree = new Map<string, number>()
+  for (const id of enabled) indegree.set(id, 0)
+  const addEdge = (beforeId: string, afterId: string) => {
+    if (beforeId === afterId || !orderIndex.has(beforeId) || !orderIndex.has(afterId)) return
+    const list = successors.get(beforeId) ?? new Set<string>()
+    if (list.has(afterId)) return
+    list.add(afterId)
+    successors.set(beforeId, list)
+    indegree.set(afterId, (indegree.get(afterId) ?? 0) + 1)
+  }
+
+  // 官方内容按固定顺序串成链：即使元数据缺失也不会被普通模组打乱相对顺序。
+  const enabledOfficial = enabled
+    .filter((id) => officialRanks.has(id))
+    .sort(
+      (a, b) =>
+        (officialRanks.get(a) ?? 0) - (officialRanks.get(b) ?? 0) ||
+        (orderIndex.get(a) ?? 0) - (orderIndex.get(b) ?? 0),
+    )
+  for (let i = 1; i < enabledOfficial.length; i++) {
+    addEdge(enabledOfficial[i - 1], enabledOfficial[i])
+  }
+
+  // 模组自己声明的强制顺序约束；普通模组与官方内容一视同仁，只看 force 字段。
+  for (const id of enabled) {
+    const mod = byId.get(id)
+    if (!mod) continue
+    for (const raw of mod.forceLoadAfter ?? []) {
+      const target = idByPackage.get(raw.toLowerCase())
+      if (target) addEdge(target, id)
+    }
+    for (const raw of mod.forceLoadBefore ?? []) {
+      const target = idByPackage.get(raw.toLowerCase())
+      if (target) addEdge(id, target)
+    }
+  }
+
+  // 稳定拓扑排序：每一步取原顺序最靠前的可用项，已合法时结果与原顺序完全一致。
+  const remaining = new Set(enabled)
+  const sorted: string[] = []
+  while (remaining.size > 0) {
+    let pick: string | null = null
+    for (const id of enabled) {
+      if (remaining.has(id) && (indegree.get(id) ?? 0) === 0) {
+        pick = id
+        break
+      }
+    }
+    if (!pick) {
+      // 元数据互相矛盾形成环时，剩余项保持原顺序追加，保证不卡死也不丢模组。
+      for (const id of enabled) {
+        if (remaining.has(id)) sorted.push(id)
+      }
+      break
+    }
+    sorted.push(pick)
+    remaining.delete(pick)
+    for (const next of successors.get(pick) ?? []) {
+      if (remaining.has(next)) indegree.set(next, (indegree.get(next) ?? 0) - 1)
+    }
+  }
+
+  if (sorted.every((id, index) => id === enabled[index])) return config
+  const nextLayout = config.layout ? relabelLayoutLeaves(config.layout, sorted) : null
+  return {
+    ...config,
+    enabled: sorted,
+    ...(config.layout ? { layout: nextLayout ?? layoutFromEnabled(sorted) } : {}),
+  }
+}
 
 export function nodeKey(node: ModLayoutNode): string {
   return node.kind === 'mod' ? modNodeKey(node.id) : groupNodeKey(node.id)

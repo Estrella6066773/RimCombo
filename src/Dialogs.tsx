@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { isModifiedSetting } from './data'
 import { computeDiff } from './logic'
 import { DiffView } from './DiffView'
@@ -336,6 +336,84 @@ export function DeleteComboDialog({
             {copy.cancel}
           </button>
         </div>
+      </div>
+    </div>
+  )
+}
+
+export function RenameComboDialog({
+  combo,
+  existingNames,
+  closing = false,
+  onCancel,
+  onConfirm,
+}: {
+  combo: Combo
+  /** 其它组合的现有名称（应排除当前组合与只读的当前配置）。 */
+  existingNames: string[]
+  closing?: boolean
+  onCancel: () => void
+  onConfirm: (newName: string) => void
+}) {
+  const copy = useUiCopy()
+  const [name, setName] = useState(combo.name)
+  const [error, setError] = useState('')
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    const trimmed = name.trim()
+    if (!trimmed) {
+      setError(copy.comboNameEmpty)
+      return
+    }
+    if (existingNames.some((item) => item.trim().toLowerCase() === trimmed.toLowerCase())) {
+      setError(copy.comboNameDuplicate)
+      return
+    }
+    if (trimmed === combo.name) {
+      onCancel()
+      return
+    }
+    onConfirm(trimmed)
+  }
+
+  return (
+    <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="presentation">
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rename-combo-title"
+      >
+        <h2 id="rename-combo-title">{copy.renameComboTitle(combo.name)}</h2>
+        <form onSubmit={handleSubmit}>
+          <div className="field">
+            <label htmlFor="rename-combo-name">{copy.comboName}</label>
+            <input
+              id="rename-combo-name"
+              autoFocus
+              autoComplete="off"
+              value={name}
+              aria-invalid={!!error}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => {
+                setName(e.target.value)
+                setError('')
+              }}
+              placeholder={copy.comboNamePlaceholder}
+            />
+            <span className="muted small">{copy.renameComboHint}</span>
+          </div>
+          <FormError message={error} />
+          <div className="modal-actions">
+            <button type="submit" className="btn btn-primary">
+              {copy.renameCombo}
+            </button>
+            <button type="button" className="btn" onClick={onCancel}>
+              {copy.cancel}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   )
