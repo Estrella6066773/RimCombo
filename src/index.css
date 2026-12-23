@@ -364,7 +364,9 @@ button {
 .diff-setting-mod,
 .voice-panel,
 .select-menu,
-.mods-dock {
+.mods-dock,
+.sidebar-dock,
+.corner-dock {
   border-style: solid;
   border-width: var(--bevel-w);
   border-color: var(--bevel-light) var(--bevel-light) var(--bevel-dark) var(--bevel-dark);
@@ -434,7 +436,9 @@ button {
 .modal,
 .voice-panel,
 .select-menu,
-.mods-dock {
+.mods-dock,
+.sidebar-dock,
+.corner-dock {
   --bevel-face: var(--tone-panel-face);
   --bevel-light: var(--tone-panel-light);
   --bevel-dark: var(--tone-panel-dark);
@@ -676,39 +680,31 @@ button {
 /* ---------- 布局 ----------
    拉伸策略（网页与后续客户端共用，细部响应以后再精修）：
    1. 窗口拉大或缩小，页面铺满窗口，不按固定画布留边。
-   2. 侧栏宽度固定，贴在左侧；主区吃掉剩下的宽和高。
+   2. 主区铺满窗口；启动托板以悬浮窗钉在左下角。
    3. 主区里的面板、双列和卡片网格跟着主区变宽。
-   4. 窗口窄到 860px 以下时，侧栏改到顶部，页面改回整页滚动。 */
+   4. 组合加模组页始终铺满窗口高度，整页不滚动；列表在各自区域内滚动。
+   5. 窗口窄到 860px 以下时，设置页等其他页面改回整页滚动。 */
 
 .app {
   display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   min-height: 0;
-}
-
-.sidebar {
-  background: var(--sidebar-bg);
-  color: var(--sidebar-ink);
-  display: flex;
-  flex-direction: column;
-  padding: 20px 14px 16px;
-  position: sticky;
-  top: 0;
-  height: 100%;
-  overflow: visible;
-  border-right: 2px solid #070b0e;
-  box-shadow: inset -1px 0 0 rgba(150, 178, 196, 0.08);
 }
 
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 6px 18px;
-  border-bottom: 1px solid #22313b;
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: visible;
 }
 
 .brand-mark {
@@ -733,113 +729,134 @@ button {
   color: var(--sidebar-muted);
 }
 
-.nav {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding-top: 16px;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.nav-group {
-  display: flex;
-  flex-direction: column;
-  /* HCI 间距：相邻导航项是互斥目标，组内间距取 6px（约按钮高的 0.15），
-     同时保持组内(6px) < 组间(.nav 16px) 的接近性层级，降低误点相邻页面的概率。 */
-  gap: 6px;
-}
-
-.nav-group-label {
-  font-size: 12px;
-  color: var(--sidebar-muted);
-  padding: 0 10px 4px;
-  letter-spacing: 0.4px;
-}
-
-.nav-item {
+.sidebar-foot {
+  padding: 10px 2px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
-  color: var(--sidebar-ink);
-  text-align: left;
-  padding: 5px 7px 5px 11px;
-  cursor: pointer;
-  font-variation-settings: 'wght' 450;
-  transition:
-    background-color var(--dur-2) var(--ease-standard),
-    color var(--dur-2) var(--ease-standard),
-    transform var(--dur-2) var(--ease-standard),
-    font-variation-settings var(--dur-3) var(--ease-standard),
-    letter-spacing var(--dur-2) var(--ease-standard);
 }
 
-.nav-item::before {
-  content: '';
-  position: absolute;
-  left: 4px;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: 1px;
-  background: #e0b96a;
-  transform: scaleY(0);
-  opacity: 0;
-  transition:
-    transform var(--dur-3) var(--ease-spring),
-    opacity var(--dur-2) var(--ease-standard);
-}
-
-.nav-item:hover:not(.is-current) {
-  /* 纵向排列：允许横向位移，禁止纵向位移 */
-  /* 位移浮动效果已按要求注释：transform: translateX(1px); */
-  font-variation-settings: 'wght' 560;
-}
-
-.nav-item.is-current {
-  color: var(--tone-brown-ink);
-  font-variation-settings: 'wght' 640;
-  letter-spacing: 0.2px;
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.55);
-}
-
-.nav-item.is-current::before {
-  transform: scaleY(1);
-  opacity: 1;
-}
-
-.nav-hint {
-  font-size: 11px;
-  border: 1px solid #465a68;
-  border-radius: 0;
-  padding: 0 6px;
-  line-height: 1.5;
-  transition:
-    background-color var(--dur-2) var(--ease-standard),
-    border-color var(--dur-2) var(--ease-standard),
-    transform var(--dur-2) var(--ease-spring);
-}
-
-.nav-item:hover .nav-hint {
-  border-color: #7f97a6;
-}
-
-.sidebar-foot {
-  border-top: 1px solid #22313b;
-  padding: 10px 6px 0;
+.sidebar-foot-info {
+  flex: 1 1 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-/* ---------- 启动坞（参考 HMCL / PCL 的启动面板：固定在侧栏底部） ---------- */
+.sidebar-foot-info .small {
+  white-space: nowrap;
+}
+
+.sidebar-foot-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.sidebar-settings-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sidebar-settings-btn.is-current {
+  --bevel-face: var(--tone-brown-face);
+  --bevel-light: var(--tone-brown-light);
+  --bevel-dark: var(--tone-brown-dark);
+  --bevel-outline: var(--tone-brown-outline);
+  color: var(--tone-brown-ink);
+}
+
+.sidebar-settings-btn.is-current:hover {
+  --bevel-face: var(--tone-brown-face-hover);
+  --bevel-light: var(--tone-brown-light-hover);
+  --bevel-dark: var(--tone-brown-dark-hover);
+}
+
+/* 设置与模组管理是图标按钮，名称放在悬浮窗里。浮层挂在按钮外层，避免被按钮的 overflow: hidden 裁切。 */
+.sidebar-icon-tip {
+  position: relative;
+  display: inline-flex;
+}
+
+.sidebar-icon-tip::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  z-index: 90;
+  padding: 6px 9px;
+  background: var(--info-box-face);
+  border: var(--info-box-border-w) solid var(--info-box-border);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  transition:
+    opacity var(--dur-2) var(--ease-standard),
+    visibility var(--dur-2) var(--ease-standard);
+}
+
+/* 设置按钮靠窗口右缘，浮层右对齐，避免名称被窗口边缘裁切。 */
+.corner-dock .sidebar-icon-tip:last-child::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.sidebar-icon-tip:hover::after,
+.sidebar-icon-tip:focus-within::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* ---------- 左下角悬浮托板：启动与切换组合，钉在屏幕上，叠在内容上方，不另占一块底部分区。 ---------- */
+
+.sidebar-dock {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 30;
+  width: 216px;
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  overflow: visible;
+  box-shadow:
+    0 0 0 var(--bevel-outline-w) var(--bevel-outline),
+    0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+/* 设置和模组管理单独钉在右下角，不跟启动托板挤在一起。 */
+.corner-dock {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  padding: 8px;
+  overflow: visible;
+  box-shadow:
+    0 0 0 var(--bevel-outline-w) var(--bevel-outline),
+    0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------- 启动坞（参考 HMCL / PCL 的启动面板：放在侧栏底部悬浮托板内） ---------- */
 
 .launch-dock {
-  border-top: 1px solid #22313b;
-  margin-top: 10px;
-  padding: 12px 0 10px;
+  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1054,7 +1071,7 @@ button {
   overflow: auto;
 }
 
-/* Mod 页：固定主区高度，让两列各自滚动、底部悬浮窗始终跟随镜头。 */
+/* Mod 页：固定主区高度，组合区和模组列跟着屏幕伸缩。底部托板继续悬浮叠在内容上。 */
 .main-mods {
   height: 100%;
   overflow: hidden;
@@ -1066,12 +1083,13 @@ button {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-bottom: 84px;
+  /* 内容铺到窗口底部。托板悬浮叠在列上，不在这里预留一整块底栏。 */
+  padding-bottom: 16px;
 }
 
 .topbar {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 18px 28px 14px;
@@ -1082,10 +1100,6 @@ button {
   top: 0;
   z-index: 5;
   backdrop-filter: blur(6px);
-}
-
-.topbar-title h1 {
-  animation: title-in var(--dur-4) var(--ease-emphasized);
 }
 
 .topbar-status {
@@ -1164,7 +1178,7 @@ button {
 }
 
 .content {
-  padding: 20px 28px 40px;
+  padding: 20px 28px 96px;
   width: 100%;
   animation: page-enter var(--dur-4) var(--ease-emphasized);
 }
@@ -1393,34 +1407,98 @@ button {
 }
 
 /* 组合卡片一行最多三张；列宽随容器拉伸，窄屏再降到两列或一列。
-   卡片高度固定，不跟窗口剩余高度走，也不跟图标行数变高。 */
+   卡片高度跟内容走，不设下限；上限要够放下 5 行图标和当前组合的保存按钮。 */
 .combo-saved {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
+.combo-saved-head {
+  align-items: center;
+}
+
+.combo-saved-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -4px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink-strong);
+  cursor: pointer;
+}
+
+.combo-saved-toggle:hover .combo-saved-title {
+  color: #f0d79c;
+}
+
+.combo-saved-caret {
+  display: inline-block;
+  width: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  text-align: center;
+}
+
+.combo-saved-caret-wide {
+  display: none;
+}
+
+.combo-saved-title {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.combo-saved-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.combo-saved-body[hidden] {
+  display: none;
+}
+
+/* 窄屏组合卡横排轮动：卡片固定宽度，超出后左右滑动。 */
+.combos-tab .combo-saved-body {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+}
+
 .combo-grid {
-  --combo-card-height: 360px;
-  display: grid;
-  grid-template-columns: repeat(
-    auto-fill,
-    minmax(min(100%, max(240px, calc((100% - 28px) / 3))), 1fr)
-  );
-  grid-auto-rows: var(--combo-card-height);
-  align-items: stretch;
+  --combo-card-max-height: 440px;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
   gap: 14px;
+  width: max-content;
+  min-width: 100%;
+}
+
+.combos-tab .combo-card {
+  flex: 0 0 250px;
+  width: 250px;
+  margin: 0;
+  scroll-snap-align: start;
 }
 
 .combo-card {
-  height: var(--combo-card-height);
-  min-height: var(--combo-card-height);
-  max-height: var(--combo-card-height);
+  position: relative;
+  break-inside: avoid;
+  max-height: var(--combo-card-max-height);
+  margin: 0 0 14px;
   overflow: hidden;
   padding: 13px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  cursor: pointer;
   box-shadow:
     0 0 0 var(--bevel-outline-w) var(--bevel-outline),
     var(--shadow);
@@ -1429,6 +1507,11 @@ button {
     box-shadow var(--dur-3) var(--ease-standard),
     border-color var(--dur-3) var(--ease-standard),
     background-color var(--dur-3) var(--ease-standard);
+}
+
+.combo-card.is-current,
+.combo-card.is-temp {
+  cursor: default;
 }
 
 .combo-card:hover {
@@ -1469,26 +1552,121 @@ button {
     var(--shadow-lift);
 }
 
+/* 标题、启用中徽标、保存按钮和更多按钮固定在同一行。空间不够时只省略标题，徽标和按钮保持完整。
+   标题至少留出三个字的宽度，避免徽标和按钮把名称挤没。 */
 .combo-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.combo-card-head h3 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.combo-card-head-main {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.combo-card-head-main h3 {
+  flex: 1 1 auto;
+  min-width: 3em;
+}
+
+.combo-card-head-main .pill {
+  flex: 0 0 auto;
+}
+
+.combo-card-head-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 标题行里的保存按钮跟更多按钮同高，避免把整张卡片撑高。 */
+.combo-card-head-actions .btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.combo-card-more {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+/* 组合卡片菜单挂到页面根节点，沿用切换组合菜单的斜切面板；这里只改定位，避免被卡片裁切。 */
+.combo-card-menu.quick-menu {
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  width: auto;
+  min-width: 148px;
+  z-index: 80;
+  transform-origin: top right;
+}
+
+.combo-card-menu .quick-menu-item.is-danger .quick-menu-name {
+  color: var(--danger);
+}
+
+.combo-card-menu .quick-menu-item.is-danger:hover,
+.combo-card-menu .quick-menu-item.is-danger:focus-visible {
+  background: #3a1c1a;
+}
+
+.combo-card-menu .quick-menu-item.is-danger:hover .quick-menu-name,
+.combo-card-menu .quick-menu-item.is-danger:focus-visible .quick-menu-name {
+  color: var(--danger-hover);
 }
 
 .combo-note {
-  min-height: 20px;
+  margin: 0;
 }
 
+/* 最大高度由设置里的图标行数写入 --combo-icon-max-height；行数为 0 时组件不渲染这块。
+   这块区域不随卡片剩余空间收缩，否则设定的行数会被挤掉。 */
 .combo-mod-icons {
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
   gap: 5px;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-height: 0;
-  overflow: auto;
+  max-height: var(--combo-icon-max-height, none);
+  overflow: hidden;
+}
+
+/* 行高按 32 像素图标计算。inline 包裹会把行盒撑高，导致设定行数装不下。 */
+.combo-mod-icons [data-combo-mod-icon] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.combo-enabled-counts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.combo-enabled-counts p {
+  margin: 0;
 }
 
 .combo-mod-icons-more,
@@ -1508,6 +1686,11 @@ button {
 .combo-mod-icons-more {
   min-width: 32px;
   height: 32px;
+}
+
+/* display:inline-flex 会盖掉 hidden 的默认隐藏，测量和省略都依赖真正不占位。 */
+.combo-mod-icons [hidden] {
+  display: none !important;
 }
 
 /* ---------- 模组与平台图标 ---------- */
@@ -1642,13 +1825,216 @@ button {
   flex-direction: column;
 }
 
+/* 模组与组合同页排列，整页铺满剩余屏幕高度，不再靠整页滚动露出底部。 */
+.mods-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 2px;
+}
+
+.mods-scroll > .combos-tab {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.mods-scroll > .mods-section {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 组合区和模组区上下排列时，组合卡过高就限制组合区高度，把剩余高度留给模组列。超出的组合卡在组合区内滚动。 */
+@media (max-width: 1679px) {
+  /* 窄屏纵向空间紧，页面收紧提示条、内容区和各模块之间的间距，让组合卡和模组列表多露出几行。 */
+  .main-mods .banner {
+    margin-top: 6px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .content.content-mods {
+    padding-top: 8px;
+  }
+
+  .mods-scroll {
+    gap: 8px;
+  }
+
+  .combos-tab .combo-saved,
+  .mods-section.combo-saved {
+    gap: 4px;
+  }
+
+  .combos-tab .combo-saved-head,
+  .mods-section .combo-saved-head,
+  .mods-section .section-head {
+    margin-bottom: 0;
+  }
+
+  .combos-tab .combo-saved-body,
+  .mods-section .combo-saved-body {
+    gap: 4px;
+  }
+
+  .mods-column {
+    padding: 8px 12px 8px;
+  }
+
+  .mods-column-hint {
+    margin: 0 0 4px;
+  }
+
+  .mods-scroll > .combos-tab {
+    flex: 0 0 auto;
+    min-height: auto;
+    max-height: calc(100% - 198px);
+    overflow: hidden;
+  }
+
+  .mods-scroll > .mods-section {
+    min-height: 180px;
+  }
+
+  .combos-tab .combo-saved,
+  .combos-tab .combo-saved-body {
+    min-height: 0;
+    max-height: 100%;
+  }
+
+  .combos-tab .combo-saved-body {
+    overflow-x: auto;
+    overflow-y: auto;
+  }
+}
+
+.mods-section.combo-saved,
+.mods-section .combo-saved-body {
+  min-height: 0;
+}
+
+.mods-section .combo-saved-body {
+  flex: 1;
+  overflow: hidden;
+}
+
 .mods-columns {
   flex: 1;
+  height: auto;
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   align-items: stretch;
+}
+
+/* 大屏幕横向并排：组合区在左、Mod 区在右，避免两列全宽把模组卡片放得过大。 */
+@media (min-width: 1680px) {
+  .mods-scroll {
+    flex-direction: row;
+    align-items: stretch;
+    overflow: hidden;
+  }
+
+  .mods-scroll > .combos-tab {
+    flex: 4 1 0;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+  }
+
+  .mods-scroll > .mods-section {
+    flex: 6 1 0;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+  }
+
+  .combos-tab .combo-saved,
+  .mods-section.combo-saved {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .combo-saved-caret-narrow {
+    display: none;
+  }
+
+  .combo-saved-caret-wide {
+    display: inline-block;
+  }
+
+  /* 宽屏组合卡改成单列。组合区铺满剩余高度；卡片超出时只在组合区内部滚动。底部留白让最后一张卡能滚到启动托板上方。 */
+  .combos-tab .combo-saved-body {
+    flex: 1;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scroll-snap-type: none;
+    padding-bottom: 160px;
+  }
+
+  .combos-tab .combo-grid {
+    flex-direction: column;
+    width: 100%;
+    gap: 10px;
+  }
+
+  .combos-tab .combo-card {
+    flex: 0 0 auto;
+    width: 100%;
+    padding: 11px 12px;
+    gap: 6px;
+  }
+
+  .mods-section .combo-saved-body {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .mods-section .mods-columns {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+
+  /* 宽屏折叠组合区时收到左侧窄条，把宽度让给模组区。 */
+  .mods-scroll > .combos-tab:has(.combo-saved.is-collapsed) {
+    flex: 0 0 48px;
+    width: 48px;
+  }
+
+  .combos-tab .combo-saved.is-collapsed .combo-saved-head {
+    flex-direction: column;
+    align-items: center;
+    margin-bottom: 0;
+  }
+
+  .combos-tab .combo-saved.is-collapsed .combo-saved-toggle {
+    flex-direction: column;
+    width: 100%;
+    margin-left: 0;
+    padding: 8px 4px;
+  }
+
+  .combos-tab .combo-saved.is-collapsed .combo-saved-title {
+    writing-mode: vertical-rl;
+    letter-spacing: 0.18em;
+  }
+
+  .combos-tab .combo-saved.is-collapsed .muted.small {
+    display: none;
+  }
+
+  /* 超宽屏下给模组卡片设上限并在列内居中，避免继续被拉大。 */
+  .mods-column-body .mod-row {
+    max-width: 520px;
+    margin-left: auto;
+    margin-right: auto;
+  }
 }
 
 .mods-column {
@@ -1660,11 +2046,17 @@ button {
   padding: 14px 14px 10px;
 }
 
+/* 模组两列属于信息展示窗口：沿用全站信息类边框（浅色单色边框 + 暗色平涂面）。 */
+.panel.mods-column {
+  border: var(--info-box-border-w) solid var(--info-box-border);
+  border-radius: 0;
+  background: var(--info-box-face);
+  box-shadow: none;
+}
+
 .mods-column.is-drop-target {
-  box-shadow:
-    0 0 0 var(--bevel-outline-w) var(--bevel-outline),
-    0 0 0 2px var(--accent-hover),
-    var(--shadow);
+  border-color: var(--accent-hover);
+  box-shadow: 0 0 0 2px var(--accent-hover);
 }
 
 .mods-column-head {
@@ -1694,10 +2086,16 @@ button {
   overflow-y: auto;
   overflow-x: hidden;
   /* 右侧预留 10px 滚动条槽：右内边距取 2px，使卡片左右视觉留白同为 12px。
-     左侧多留 12px（用负外边距抵消，不改变卡片位置），用于容纳卡片边框外的竖排新建分组提示。 */
+     左侧多留 12px（用负外边距抵消，不改变卡片位置），用于容纳卡片边框外的竖排新建分组提示。
+     底部留白让最后几张模组卡片能滚到悬浮托板上方。 */
   margin-left: -12px;
-  padding: 2px 2px 8px 24px;
+  /* 底部留白让最后几张模组卡片能滚到悬浮托板上方。列本身仍铺到窗口底部，托板叠在列上。 */
+  padding: 2px 2px 168px 24px;
   scrollbar-gutter: stable;
+}
+
+.mods-column-body .mod-list {
+  gap: 8px;
 }
 
 /* 两列卡片横向宽度统一：占满列内可用宽度，左右留白对称。 */
@@ -1722,12 +2120,13 @@ button {
 
 .mods-dock {
   position: fixed;
-  left: calc(236px + (100vw - 236px) / 2);
+  /* 左侧留给启动托板，右侧留给设置按钮，操作托板在中间居中。 */
+  left: calc(248px + (100vw - 248px - 96px) / 2);
   bottom: 16px;
   transform: translateX(-50%);
   z-index: 30;
   width: max-content;
-  max-width: calc(100vw - 236px - 32px);
+  max-width: calc(100vw - 248px - 96px - 32px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1785,6 +2184,9 @@ button {
 }
 
 .mod-row {
+  --mod-row-face: var(--info-box-face);
+  --mod-row-border: var(--info-box-border);
+  --mod-row-opacity: 1;
   position: relative;
   isolation: isolate;
   display: flex;
@@ -1795,11 +2197,15 @@ button {
   overflow: hidden;
   padding: 12px 10px;
   margin: 0 -10px;
-  border-radius: var(--radius-sm);
-  border-top: 1px solid var(--line);
+  border-radius: 0;
+  /* 模组卡片属于信息类卡片：沿用信息类边框（浅色单色 2px 边框 + 暗色平涂面）。 */
+  border: var(--info-box-border-w) solid var(--mod-row-border);
+  background: var(--mod-row-face);
+  opacity: var(--mod-row-opacity);
   /* 卡片任意非控件区域都能拖动，卡片区域保持默认光标，仅拖动进行中显示抓取中光标。 */
   transition:
     background-color var(--dur-2) var(--ease-standard),
+    border-color var(--dur-2) var(--ease-standard),
     opacity var(--dur-2) var(--ease-standard);
 }
 
@@ -2064,24 +2470,22 @@ button {
   color: var(--accent-ink);
 }
 
-.mod-row:first-child {
-  border-top-color: transparent;
-}
-
 .mod-row:hover {
-  background: #22313b;
+  background: #1b242a;
+  border-color: #7b8896;
 }
 
 .mod-row:hover .mod-row-preview {
   opacity: 0.3;
 }
 
-.mod-row-off {
-  opacity: 0.78;
+/* 两种卡片共用 .mod-row 底层结构；未启用状态只覆盖状态令牌，不改动结构与布局。 */
+.mod-row.is-disabled {
+  --mod-row-opacity: 0.78;
 }
 
-.mod-row-off:hover {
-  opacity: 1;
+.mod-row.is-disabled:hover {
+  --mod-row-opacity: 1;
 }
 
 /* 加载顺序编号：行内前导序号列（仅已启用列渲染），位于卡片内最左侧、图标之前。
@@ -4017,10 +4421,6 @@ button {
   animation: badge-out var(--dur-4) var(--ease-spring) forwards;
 }
 
-.topbar-title h1.is-leaving {
-  animation: title-out var(--dur-4) var(--ease-emphasized) forwards;
-}
-
 .banner.is-closing {
   animation: banner-out var(--dur-4) var(--ease-emphasized) forwards;
 }
@@ -4421,7 +4821,7 @@ button {
 
 /* 模组管理页跟着主区拉宽，只减少左右内边距。 */
 .content-dev {
-  padding: 18px 20px 36px;
+  padding: 18px 20px 96px;
 }
 
 .dev-workspace {
@@ -5938,57 +6338,138 @@ button {
     overflow: visible;
   }
 
+  /* 组合加模组页在窄屏仍铺满窗口，避免整页滚动。 */
+  html:has(.main-mods),
+  body:has(.main-mods),
+  #root:has(.main-mods) {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .app:has(.main-mods) {
+    height: 100vh;
+    height: 100dvh;
+  }
+
   .main-mods {
-    height: auto;
-    overflow: visible;
+    height: 100%;
+    overflow: hidden;
   }
 
   .content.content-mods {
-    flex: 0 0 auto;
-    overflow: visible;
-    padding-bottom: 104px;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    padding-top: 6px;
+    /* 窄屏内容仍铺到窗口底部。托板叠在列上，不预留底栏。 */
+    padding-bottom: 12px;
   }
 
-  .mods-page {
-    flex: none;
+  /* 窄屏高度不够时，页面收起组合卡备注、日期和模组列操作说明，给模组列表留出可见高度。 */
+  .combos-tab .combo-note,
+  .combos-tab .combo-card > p.muted.small,
+  .mods-column-hint {
+    display: none;
   }
 
-  .mods-columns {
-    flex: none;
-    align-items: start;
-  }
-
-  .mods-column {
-    max-height: 72vh;
-  }
-
-  .mods-dock {
-    left: 50%;
-    max-width: calc(100vw - 24px);
-  }
-
-  .sidebar {
-    position: static;
-    height: auto;
-    padding: 12px;
-  }
-
-  .nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 10px;
-    padding-top: 10px;
-  }
-
-  .nav-group {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
+  .combos-tab .combo-card {
+    padding: 8px 10px;
     gap: 4px;
   }
 
-  .nav-group-label {
-    padding: 0 4px;
+  .mods-scroll {
+    gap: 6px;
+  }
+
+  .mods-scroll > .combos-tab {
+    flex: 0 0 auto;
+    min-height: auto;
+    max-height: calc(100% - 178px);
+  }
+
+  .mods-scroll > .mods-section {
+    min-height: 168px;
+  }
+
+  .mods-page {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .mods-columns {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .mods-column {
+    max-height: none;
+    padding: 8px 10px 8px;
+  }
+
+  /* 窄屏托板叠成两层，列表底部留白按这两层高度计算，最后几张卡仍能滚到托板上方。 */
+  .mods-column-body {
+    padding-bottom: 196px;
+  }
+
+  /* 窄屏启动托板改成两行：上行显示当前组合，下行并排放启动、切换和语音。 */
+  .sidebar-dock {
+    left: 12px;
+    right: 12px;
+    width: auto;
+    padding: 8px;
+  }
+
+  .launch-dock {
+    display: grid;
+    grid-template-columns: minmax(112px, 168px) minmax(0, 1fr);
+    grid-template-areas:
+      "current current"
+      "launch actions";
+    align-items: center;
+    gap: 6px 8px;
+  }
+
+  .dock-current {
+    grid-area: current;
+    flex-wrap: nowrap;
+  }
+
+  .dock-launch-btn {
+    grid-area: launch;
+    width: 100%;
+    padding: 6px 9px;
+    font-size: 15px;
+  }
+
+  .dock-actions {
+    grid-area: actions;
+  }
+
+  /* 操作托板和设置按钮同一层，贴在启动托板上方。模组数量已在模组区标题写出，这里只保留未保存标记。 */
+  .mods-dock {
+    left: 12px;
+    right: 110px;
+    transform: none;
+    bottom: 120px;
+    width: auto;
+    max-width: none;
+    justify-content: flex-end;
+  }
+
+  .mods-dock-meta .muted.small {
+    display: none;
+  }
+
+  .mods-dock-meta:not(:has(.mods-dock-dirty)) {
+    display: none;
+  }
+
+  .corner-dock {
+    right: 12px;
+    bottom: 120px;
   }
 
   .sidebar-foot {

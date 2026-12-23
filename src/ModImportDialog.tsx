@@ -10,6 +10,7 @@ import {
 import { parseModFolders, type ParseModResult, type ParsedModFolder } from './modReader'
 import { formatModVersion } from './modVersion'
 import { settingToggleLabel } from './uiCopy'
+import { useReportBackgroundTask } from './backgroundStatus'
 import { useUiCopy } from './uiLanguage'
 
 export interface ImportedModEntry {
@@ -33,6 +34,7 @@ export function ModImportDialog({
 }) {
   const copy = useUiCopy()
   const [loading, setLoading] = useState(false)
+  useReportBackgroundTask('import-mods', loading ? copy.readingModFolder : null)
   const [error, setError] = useState('')
   const [results, setResults] = useState<ParsedModFolder[] | null>(null)
   const [allParsed, setAllParsed] = useState<ParsedModFolder[] | null>(null)
@@ -117,7 +119,7 @@ export function ModImportDialog({
 
         <div className="import-actions">
           <button type="button" className="btn btn-primary" disabled={loading} onClick={handlePick}>
-            {loading ? copy.reading : results ? copy.reselectFolder : copy.pickLocalModFolder}
+            {results ? copy.reselectFolder : copy.pickLocalModFolder}
           </button>
           {!canUseDirectoryPicker() && (
             <span className="muted small">{copy.folderPickerFallback}</span>

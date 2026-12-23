@@ -2,6 +2,7 @@ export interface ProgramSettings {
   uiLanguage: '简体中文' | 'English'
   developerMode: boolean
   modImageMode: 'icon' | 'preview-fill' | 'preview'
+  comboIconRows: number
 }
 
 export const PROGRAM_SETTINGS_FORMAT: 'rimcombo.program-settings'

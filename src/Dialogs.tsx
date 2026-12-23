@@ -307,7 +307,7 @@ export function DeleteComboDialog({
   onConfirm,
 }: {
   combo: Combo
-  /** 删除当前使用中的组合时，补充说明当前配置的去向。 */
+  /** 删除启用中的组合时，补充说明当前配置的去向。 */
   active?: boolean
   closing?: boolean
   onCancel: () => void

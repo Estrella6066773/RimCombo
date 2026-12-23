@@ -25,6 +25,52 @@ function isOfficialPackageKey(key: string): boolean {
   return key === OFFICIAL_PACKAGE_PREFIX || key.startsWith(`${OFFICIAL_PACKAGE_PREFIX}.`)
 }
 
+function officialKeys(mod: ModInfo | undefined, id: string): { idKey: string; packageKey: string } {
+  return {
+    idKey: id.toLowerCase(),
+    packageKey: (mod?.packageId ?? '').toLowerCase(),
+  }
+}
+
+/**
+ * 判断启用项是不是官方内容。
+ * 来源标记、Package ID 或内部 id 任一落在官方前缀上，都按官方内容处理。
+ */
+export function isOfficialContent(mod: ModInfo | undefined, id: string): boolean {
+  const { idKey, packageKey } = officialKeys(mod, id)
+  return mod?.source === 'official' || isOfficialPackageKey(packageKey) || isOfficialPackageKey(idKey)
+}
+
+/** 官方核心是 ludeon.rimworld 本身；带后续段的官方包算 DLC。 */
+export function isOfficialCore(mod: ModInfo | undefined, id: string): boolean {
+  const { idKey, packageKey } = officialKeys(mod, id)
+  return packageKey === OFFICIAL_PACKAGE_PREFIX || idKey === OFFICIAL_PACKAGE_PREFIX
+}
+
+/**
+ * 统计一套启用列表里的 DLC 与普通模组数量。
+ *
+ * 维护说明 · 联动
+ *   组合卡片用这两个数字代替原先的名称罗列。官方核心单独识别，不计入 DLC，也不计入模组。
+ *
+ * 维护说明 · 易错
+ *   缺少模组资料时，仍用内部 id 判断官方前缀。核心启用时，两个计数之和比启用总数少 1。
+ */
+export function countEnabledDlcAndMods(
+  enabledIds: string[],
+  modById: Record<string, ModInfo>,
+): { dlcCount: number; modCount: number } {
+  let dlcCount = 0
+  let modCount = 0
+  for (const id of enabledIds) {
+    const mod = modById[id]
+    if (isOfficialCore(mod, id)) continue
+    if (isOfficialContent(mod, id)) dlcCount += 1
+    else modCount += 1
+  }
+  return { dlcCount, modCount }
+}
+
 /**
  * 按模组列表算出官方内容（Core 与 DLC）的固定顺序分。
  * 普通模组（包括 Harmony）不在表内，它们的顺序由各自 About.xml 的约束决定。
@@ -32,11 +78,8 @@ function isOfficialPackageKey(key: string): boolean {
 export function officialRankByModId(mods: ModInfo[]): Map<string, number> {
   const ranks = new Map<string, number>()
   mods.forEach((mod, index) => {
-    const idKey = mod.id.toLowerCase()
-    const packageKey = (mod.packageId ?? '').toLowerCase()
-    const official =
-      mod.source === 'official' || isOfficialPackageKey(packageKey) || isOfficialPackageKey(idKey)
-    if (!official) return
+    if (!isOfficialContent(mod, mod.id)) return
+    const { idKey, packageKey } = officialKeys(mod, mod.id)
     const knownRank = OFFICIAL_FIXED_RANK.get(packageKey) ?? OFFICIAL_FIXED_RANK.get(idKey)
     // 未列出的官方内容仍参与官方相对顺序锁定，并保持原有相对顺序。
     ranks.set(mod.id, knownRank ?? 100 + index)

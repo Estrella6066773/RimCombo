@@ -2,11 +2,13 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -21,6 +23,7 @@ import {
   publishMetaFor,
   settingKey,
 } from './data'
+import { BackgroundStatusProvider, useBackgroundStatus, useReportBackgroundTask } from './backgroundStatus'
 import { DeveloperWorkspace, type DevModuleKey } from './DeveloperPages'
 import { DeleteComboDialog, DirtyPromptDialog, RenameComboDialog, SaveComboDialog, SwitchPreviewDialog } from './Dialogs'
 import { ModIcon, PlatformBadge, PlatformIcon } from './icons'
@@ -30,6 +33,7 @@ import {
   hasVisibleModImage,
   MOD_ICON_COMBO_SIZE,
   MOD_ICON_STANDARD_SIZE,
+  parseComboIconRows,
   parseModImageMode,
   setLiveModIconUrls,
   type ModImageMode,
@@ -99,7 +103,9 @@ import {
   layoutFromEnabled,
   modNodeKey,
   moveNodeByDelta,
+  nodeKey as layoutNodeKey,
   normalizeLoadOrder,
+  countEnabledDlcAndMods,
   officialRankByModId,
   pruneLayout,
   removeGroupFromLayout,
@@ -123,7 +129,7 @@ import {
   type WorkshopMedia,
 } from './types'
 
-type Page = 'launch' | 'combos' | 'mods' | 'settings' | 'dev'
+type Page = 'mods' | 'settings' | 'dev'
 
 type ModalState =
   | { type: 'save'; returnTo?: { combo: Combo; via: 'gui' | 'voice' } }
@@ -151,6 +157,7 @@ const WORKSHOP_DRAFTS_STORAGE_KEY = 'rimcombo.workshopDrafts.v1'
 const DEVELOPER_MODE_STORAGE_KEY = 'rimcombo.developerMode.v1'
 const USABILITY_TEST_MODE_STORAGE_KEY = 'rimcombo.usabilityTestMode.v1'
 const MOD_IMAGE_MODE_STORAGE_KEY = 'rimcombo.modImageMode.v1'
+const COMBO_ICON_ROWS_STORAGE_KEY = 'rimcombo.comboIconRows.v1'
 const UI_LANGUAGE_STORAGE_KEY = 'rimcombo.uiLanguage.v1'
 
 /** 读取保存的设置值。 */
@@ -162,9 +169,6 @@ function readStoredLanguage(): string {
   const saved = readStoredValue(UI_LANGUAGE_STORAGE_KEY)
   return saved === 'English' ? 'English' : '简体中文'
 }
-const COMBO_ICON_LIMIT = 36
-const ENABLED_CHIP_LIMIT = 12
-const MOD_NAME_PREVIEW_LIMIT = 8
 
 /** 合并两次读取到的本地模组原始文件：同名文件夹以新读取的为准。 */
 function mergeRawFolders(existing: RawModFolder[], incoming: RawModFolder[]): RawModFolder[] {
@@ -191,17 +195,22 @@ function nowLabel(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-/** 组合卡片与当前配置芯片只展示前几项名称，其余收成「等 N 个模组」，避免长名单撑破布局。 */
-function summarizeEnabledNames(
-  ids: string[],
-  byId: Record<string, ModInfo>,
-  language: string,
-): string {
-  const copy = uiCopy(language)
-  if (ids.length === 0) return ''
-  const names = ids.map((id) => byId[id]?.name ?? id)
-  if (names.length <= MOD_NAME_PREVIEW_LIMIT) return names.join(copy.listJoiner)
-  return copy.moreMods(names.slice(0, MOD_NAME_PREVIEW_LIMIT).join(copy.listJoiner), names.length)
+/** 组合卡片用两行计数代替启用名称罗列：官方核心不计入 DLC，也不计入模组。 */
+function ComboEnabledCounts({
+  enabledIds,
+  modById,
+}: {
+  enabledIds: string[]
+  modById: Record<string, ModInfo>
+}) {
+  const copy = useUiCopy()
+  const { dlcCount, modCount } = countEnabledDlcAndMods(enabledIds, modById)
+  return (
+    <div className="combo-enabled-counts">
+      <p className="small">{copy.comboEnabledDlcCount(dlcCount)}</p>
+      <p className="small">{copy.comboEnabledModCount(modCount)}</p>
+    </div>
+  )
 }
 
 /**
@@ -320,6 +329,15 @@ export default function App() {
           return 'icon' as const
         }
       })()
+  const initialComboIconRows = programBundle?.settings
+    ? programBundle.settings.comboIconRows
+    : (() => {
+        try {
+          return parseComboIconRows(readStoredValue(COMBO_ICON_ROWS_STORAGE_KEY))
+        } catch {
+          return parseComboIconRows(null)
+        }
+      })()
   const initialUsabilityTestMode = programBundle?.settings
     ? programBundle.settings.usabilityTestMode
     : (() => {
@@ -343,6 +361,7 @@ export default function App() {
       })()
   return (
     <UiLanguageProvider language={uiLanguage}>
+      <BackgroundStatusProvider>
       {programDataReady ? (
         <AppShell
           uiLanguage={uiLanguage}
@@ -351,9 +370,11 @@ export default function App() {
           initialDeveloperMode={initialDeveloperMode}
           initialUsabilityTestMode={initialUsabilityTestMode}
           initialImageMode={initialImageMode}
+          initialComboIconRows={initialComboIconRows}
           initialWorkshopDrafts={initialWorkshopDrafts}
         />
       ) : null}
+      </BackgroundStatusProvider>
     </UiLanguageProvider>
   )
 }
@@ -365,6 +386,7 @@ function AppShell({
   initialDeveloperMode,
   initialUsabilityTestMode,
   initialImageMode,
+  initialComboIconRows,
   initialWorkshopDrafts,
 }: {
   uiLanguage: string
@@ -373,9 +395,11 @@ function AppShell({
   initialDeveloperMode: boolean
   initialUsabilityTestMode: boolean
   initialImageMode: ModImageMode
+  initialComboIconRows: number
   initialWorkshopDrafts: Record<string, WorkshopDraft>
 }) {
-  const [page, setPage] = useState<Page>('launch')
+  const [page, setPage] = useState<Page>('mods')
+  const [savedCombosCollapsed, setSavedCombosCollapsed] = useState(false)
   const [installs, setInstalls] = useState<Install[]>(INITIAL_INSTALLS)
   const [currentInstallId, setCurrentInstallId] = useState('install-steam')
   const [config, setConfig] = useState<ConfigState>(() => initialConfigs()['install-steam'])
@@ -388,6 +412,10 @@ function AppShell({
   /** 已连接的本机 RimWorld 目录（ModsConfig.xml 会话）；为 null 时为演示模式。 */
   const [localGame, setLocalGame] = useState<LocalGameSession | null>(null)
   const [localGameBusy, setLocalGameBusy] = useState(false)
+  /** 正在把启用列表或模组设置写回本机。顶栏状态区读取这个标记。 */
+  const [localGameWriting, setLocalGameWriting] = useState(false)
+  const [launchingGame, setLaunchingGame] = useState(false)
+  const localWriteDepthRef = useRef(0)
   /** 本机组合库已经读入页面后才允许写回，避免接入过程中把空列表覆盖到磁盘。 */
   const [localCombosHydrated, setLocalCombosHydrated] = useState(false)
   /** 「未启用」列的分组布局（仅用于界面组织，不写入组合配置）。 */
@@ -408,7 +436,13 @@ function AppShell({
   /** 保留已读取的本地模组原始文件，用于之后单独导入翻译模组时重新匹配译文。 */
   const [rawLocalFolders, setRawLocalFolders] = useState<RawModFolder[]>([])
   const copy = uiCopy(uiLanguage)
-  /** 开发者模式：在设置中启用后才显示开发者分组与「模组管理」页面。 */
+  const { currentMessage: backgroundStatus } = useBackgroundStatus()
+  useReportBackgroundTask('read-config', localGameBusy ? copy.readingConfig : null)
+  useReportBackgroundTask('write-config', localGameWriting ? copy.writingConfig : null)
+  useReportBackgroundTask('launch-game', launchingGame ? copy.launchingGame : null)
+  useReportBackgroundTask('refresh-mods', refreshingMods ? copy.refreshingMods : null)
+  useReportBackgroundTask('scan-installs', scanning ? copy.scanningInstalls : null)
+  /** 开发者模式：在设置中启用后，才在设置按钮旁显示「模组管理」入口。 */
   const [developerMode, setDeveloperMode] = useState<boolean>(initialDeveloperMode)
   /**
    * 可用性测试：在设置中开启后只使用内置演示数据，不接入本机 RimWorld 配置、
@@ -417,6 +451,8 @@ function AppShell({
   const [usabilityTestMode, setUsabilityTestMode] = useState<boolean>(initialUsabilityTestMode)
   /** 模组图片显示方式：仅图标、预览图填补无图标、仅预览图。 */
   const [imageMode, setImageMode] = useState<ModImageMode>(initialImageMode)
+  /** 组合卡片图标墙显示几行。0 表示不显示。 */
+  const [comboIconRows, setComboIconRows] = useState<number>(initialComboIconRows)
   /**
    * 开发者分组：按模组管理工作台。
    * - savedPackages / packageDrafts：模组包内置资料（About.xml 标题与简介、ModIcon、Preview），与创意工坊草稿分开。
@@ -450,6 +486,7 @@ function AppShell({
         developerMode,
         usabilityTestMode,
         modImageMode: imageMode,
+        comboIconRows,
       }).catch(() => {
         // 写入失败时设置仍保留在当前页面。
       })
@@ -459,10 +496,11 @@ function AppShell({
       window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, developerMode ? '1' : '0')
       window.localStorage.setItem(USABILITY_TEST_MODE_STORAGE_KEY, usabilityTestMode ? '1' : '0')
       window.localStorage.setItem(MOD_IMAGE_MODE_STORAGE_KEY, imageMode)
+      window.localStorage.setItem(COMBO_ICON_ROWS_STORAGE_KEY, String(comboIconRows))
     } catch {
       // 无法写入时退化为仅当前页面有效。
     }
-  }, [programBundle, uiLanguage, developerMode, usabilityTestMode, imageMode])
+  }, [programBundle, uiLanguage, developerMode, usabilityTestMode, imageMode, comboIconRows])
 
   useEffect(() => {
     // 可用性测试期间的创意工坊草稿只留在当前页面，不写入程序目录或浏览器存储。
@@ -508,7 +546,8 @@ function AppShell({
   const install = installs.find((i) => i.id === currentInstallId) ?? installs[0]
   const currentConfig = config
   const activeCombo = combos.find((c) => c.id === activeComboId) ?? null
-  const modById: Record<string, ModInfo> = Object.fromEntries(mods.map((m) => [m.id, m]))
+  /** 已保存的组合列表；游戏内配置（local-current）只在它代表当前配置时另行展示。 */
+  const savedComboList = combos.filter((c) => c.id !== 'local-current')
   const officialOrderRanks = officialRankByModId(mods)
   /** 「未启用」列的当前可见分组布局：过滤掉已启用 / 未知模组，空组自动移除。 */
   const disabledLayoutView = normalizeDisabledLayout(disabledLayout, config.enabled, mods)
@@ -836,6 +875,7 @@ function AppShell({
       }
     }
     if (!usabilityTestMode && localGame?.writeMode === 'dev-server') {
+      setLocalGameBusy(true)
       void loadLocalGameFromDevServer(lang)
         .then((result) => {
           if (!result) throw new Error(nextCopy.apiUnavailable)
@@ -866,12 +906,34 @@ function AppShell({
             canUndo: false,
           })
         })
+        .finally(() => {
+          setLocalGameBusy(false)
+        })
       return
     }
     setFeedback({ message: nextCopy.languageSwitched(lang), canUndo: false })
   }
 
   // ---- 本机 RimWorld 目录：读取 ModsConfig.xml，切换 / 保存时写回 ----
+  /**
+   * 包住一次本机写入。保存、切换、撤销和启动都走这里，顶栏才能显示「正在写入」。
+   * 演示模式没有磁盘写入，直接执行任务。嵌套调用用计数避免提前清掉标记。
+   */
+  async function withLocalGameWrite<T>(task: () => Promise<T>): Promise<T> {
+    if (!localGame) return task()
+    localWriteDepthRef.current += 1
+    setLocalGameWriting(true)
+    try {
+      return await task()
+    } finally {
+      localWriteDepthRef.current -= 1
+      if (localWriteDepthRef.current <= 0) {
+        localWriteDepthRef.current = 0
+        setLocalGameWriting(false)
+      }
+    }
+  }
+
   /**
    * 把启用列表（按当前顺序）写回本机 ModsConfig.xml。演示模式直接返回 true。
    * 写入失败时不改变当前配置，并在横幅里说明原因。
@@ -994,7 +1056,7 @@ function AppShell({
     setModal(null)
     setInstalls(result.installs && result.installs.length > 0 ? result.installs : [localInstall])
     setCurrentInstallId(result.installs?.[0]?.id ?? 'install-local')
-    setPage('launch')
+    setPage('mods')
     setLocalCombosHydrated(combosLoaded)
     setFeedback({
       message:
@@ -1140,30 +1202,53 @@ function AppShell({
 
   // ---- 保存组合（新建或覆盖已有组合） ----
   async function handleSaveCombo(name: string, overwriteId?: string) {
-    // 写回前再按加载规则整理一次，避免旧组合或历史状态把非法顺序写进 ModsConfig.xml。
-    const configToSave = normalizeLoadOrder(currentConfig, mods)
-    const ok = await writeLocalActiveMods(configToSave.enabled)
-    if (!ok) return
-    const settingsOk = await writeLocalModSettings(configToSave)
-    if (!settingsOk) return
-    if (configToSave !== currentConfig) setConfig(cloneConfig(configToSave))
-    const writeNote = localGame ? copy.wroteLocalFile(MODS_CONFIG_FILE_NAME) : ''
-    const overwriteTarget = overwriteId ? combos.find((c) => c.id === overwriteId) : null
-    const returnTo = modal?.type === 'save' ? modal.returnTo : undefined
-    if (overwriteTarget) {
-      // 覆盖已有组合：沿用原 id、名称与备注，只替换配置与更新时间。
-      setCombos((prev) =>
-        prev.map((c) =>
-          c.id === overwriteTarget.id
-            ? { ...c, config: cloneConfig(configToSave), updatedAt: nowLabel() }
-            : c,
-        ),
-      )
-      setActiveComboId(overwriteTarget.id)
+    await withLocalGameWrite(async () => {
+      // 写回前再按加载规则整理一次，避免旧组合或历史状态把非法顺序写进 ModsConfig.xml。
+      const configToSave = normalizeLoadOrder(currentConfig, mods)
+      const ok = await writeLocalActiveMods(configToSave.enabled)
+      if (!ok) return
+      const settingsOk = await writeLocalModSettings(configToSave)
+      if (!settingsOk) return
+      if (configToSave !== currentConfig) setConfig(cloneConfig(configToSave))
+      const writeNote = localGame ? copy.wroteLocalFile(MODS_CONFIG_FILE_NAME) : ''
+      const overwriteTarget = overwriteId ? combos.find((c) => c.id === overwriteId) : null
+      const returnTo = modal?.type === 'save' ? modal.returnTo : undefined
+      if (overwriteTarget) {
+        // 覆盖已有组合：沿用原 id、名称与备注，只替换配置与更新时间。
+        setCombos((prev) =>
+          prev.map((c) =>
+            c.id === overwriteTarget.id
+              ? { ...c, config: cloneConfig(configToSave), updatedAt: nowLabel() }
+              : c,
+          ),
+        )
+        setActiveComboId(overwriteTarget.id)
+        setDirty(false)
+        setModal(null)
+        if (!returnTo) {
+          setFeedback({ message: copy.overwroteCombo(overwriteTarget.name, writeNote), canUndo: false })
+          return
+        }
+        if (returnTo.via === 'gui') {
+          setModal({ type: 'preview', combo: returnTo.combo })
+        } else {
+          void applySwitch(returnTo.combo)
+        }
+        return
+      }
+      const newCombo: Combo = {
+        id: `combo-${Date.now()}`,
+        name,
+        note: copy.savedFromCurrent,
+        updatedAt: nowLabel(),
+        config: cloneConfig(configToSave),
+      }
+      setCombos((prev) => [...prev, newCombo])
+      setActiveComboId(newCombo.id)
       setDirty(false)
       setModal(null)
       if (!returnTo) {
-        setFeedback({ message: copy.overwroteCombo(overwriteTarget.name, writeNote), canUndo: false })
+        setFeedback({ message: copy.savedCombo(name, writeNote), canUndo: false })
         return
       }
       if (returnTo.via === 'gui') {
@@ -1171,28 +1256,7 @@ function AppShell({
       } else {
         void applySwitch(returnTo.combo)
       }
-      return
-    }
-    const newCombo: Combo = {
-      id: `combo-${Date.now()}`,
-      name,
-      note: copy.savedFromCurrent,
-      updatedAt: nowLabel(),
-      config: cloneConfig(configToSave),
-    }
-    setCombos((prev) => [...prev, newCombo])
-    setActiveComboId(newCombo.id)
-    setDirty(false)
-    setModal(null)
-    if (!returnTo) {
-      setFeedback({ message: copy.savedCombo(name, writeNote), canUndo: false })
-      return
-    }
-    if (returnTo.via === 'gui') {
-      setModal({ type: 'preview', combo: returnTo.combo })
-    } else {
-      void applySwitch(returnTo.combo)
-    }
+    })
   }
 
   /** 复制一套组合为新的已保存组合：配置深拷贝，名称自动避开已有组合。 */
@@ -1216,6 +1280,42 @@ function AppShell({
     }
     setCombos((prev) => [...prev, newCombo])
     setFeedback({ message: copy.copiedCombo(name), canUndo: false })
+  }
+
+  /**
+   * 把一套组合导出为 JSON 文件并触发浏览器下载。
+   * 启用列表同时写出内部模组 id、显示名和 Package ID，便于之后对照或再导入。
+   */
+  function handleExportCombo(combo: Combo) {
+    const comboName = combo.id === 'local-current' ? copy.localCurrentCombo : combo.name
+    const payload = {
+      format: 'rimcombo.combo',
+      formatVersion: 1,
+      name: comboName,
+      note: combo.note,
+      updatedAt: combo.updatedAt,
+      enabled: combo.config.enabled.map((id) => {
+        const mod = mods.find((item) => item.id === id)
+        return {
+          id,
+          name: mod?.name ?? id,
+          packageId: mod?.packageId ?? id,
+        }
+      }),
+      settings: combo.config.settings,
+      ...(combo.config.layout ? { layout: combo.config.layout } : {}),
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const safe = comboName.replace(/[^a-z0-9._\u4e00-\u9fff-]+/gi, '-') || 'combo'
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `rimcombo-${safe}.json`
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setFeedback({ message: copy.exportedCombo(comboName), canUndo: false })
   }
 
   /** 重命名已保存组合（local-current 不可重命名）；配置内容保持不变。 */
@@ -1248,7 +1348,7 @@ function AppShell({
 
   /**
    * 删除已保存组合（local-current 不可删除）。
-   * 删除当前使用中的组合时，保留当前配置但改记为未保存自定义配置。
+   * 删除启用中的组合时，保留当前配置但改记为未保存自定义配置。
    */
   function handleDeleteCombo(combo: Combo) {
     if (combo.id === 'local-current') return
@@ -1266,53 +1366,57 @@ function AppShell({
 
   // ---- 应用切换 / 撤销 ----
   async function applySwitch(combo: Combo) {
-    const nextConfig = normalizeLoadOrder(combo.config, mods)
-    const ok = await writeLocalActiveMods(nextConfig.enabled)
-    if (!ok) return
-    const settingsOk = await writeLocalModSettings(nextConfig)
-    if (!settingsOk) return
-    setUndo({
-      kind: 'combo',
-      config: cloneConfig(currentConfig),
-      activeComboId,
-      dirty,
-    })
-    if (nextConfig !== combo.config) {
-      setCombos((prev) =>
-        prev.map((c) => (c.id === combo.id ? { ...c, config: cloneConfig(nextConfig) } : c)),
-      )
-    }
-    setConfig(cloneConfig(nextConfig))
-    setActiveComboId(combo.id)
-    setDirty(false)
-    setModal(null)
-    setVoiceOpen(false)
-    setFeedback({
-      message: copy.switchedCombo(
-        combo.id === 'local-current' ? copy.localCurrentCombo : combo.name,
-        localGame ? MODS_CONFIG_FILE_NAME : undefined,
-      ),
-      canUndo: true,
+    await withLocalGameWrite(async () => {
+      const nextConfig = normalizeLoadOrder(combo.config, mods)
+      const ok = await writeLocalActiveMods(nextConfig.enabled)
+      if (!ok) return
+      const settingsOk = await writeLocalModSettings(nextConfig)
+      if (!settingsOk) return
+      setUndo({
+        kind: 'combo',
+        config: cloneConfig(currentConfig),
+        activeComboId,
+        dirty,
+      })
+      if (nextConfig !== combo.config) {
+        setCombos((prev) =>
+          prev.map((c) => (c.id === combo.id ? { ...c, config: cloneConfig(nextConfig) } : c)),
+        )
+      }
+      setConfig(cloneConfig(nextConfig))
+      setActiveComboId(combo.id)
+      setDirty(false)
+      setModal(null)
+      setVoiceOpen(false)
+      setFeedback({
+        message: copy.switchedCombo(
+          combo.id === 'local-current' ? copy.localCurrentCombo : combo.name,
+          localGame ? MODS_CONFIG_FILE_NAME : undefined,
+        ),
+        canUndo: true,
+      })
     })
   }
 
   async function handleUndo() {
     if (!undo) return
-    const u = undo
-    const nextConfig = normalizeLoadOrder(u.config, mods)
-    const ok = await writeLocalActiveMods(nextConfig.enabled)
-    if (!ok) return
-    const settingsOk = await writeLocalModSettings(nextConfig)
-    if (!settingsOk) return
-    setConfig(cloneConfig(nextConfig))
-    setActiveComboId(u.activeComboId)
-    setDirty(u.dirty)
-    setUndo(null)
-    setFeedback({
-      message: localGame
-        ? copy.undoSwitch(MODS_CONFIG_FILE_NAME)
-        : copy.undoSwitch(),
-      canUndo: false,
+    await withLocalGameWrite(async () => {
+      const u = undo
+      const nextConfig = normalizeLoadOrder(u.config, mods)
+      const ok = await writeLocalActiveMods(nextConfig.enabled)
+      if (!ok) return
+      const settingsOk = await writeLocalModSettings(nextConfig)
+      if (!settingsOk) return
+      setConfig(cloneConfig(nextConfig))
+      setActiveComboId(u.activeComboId)
+      setDirty(u.dirty)
+      setUndo(null)
+      setFeedback({
+        message: localGame
+          ? copy.undoSwitch(MODS_CONFIG_FILE_NAME)
+          : copy.undoSwitch(),
+        canUndo: false,
+      })
     })
   }
 
@@ -1411,14 +1515,24 @@ function AppShell({
     setWorkshopMedia((prev) => ({ ...prev, [modId]: media }))
   }
 
-  /** 切换开发者模式：关闭后立即隐藏「开发者」分组，并阻止进入「模组管理」页。 */
+  /** 切换开发者模式：关闭后立即隐藏设置旁的模组管理入口，并阻止进入「模组管理」页。 */
   function handleDeveloperModeChange(enabled: boolean) {
     setDeveloperMode(enabled)
-    if (!enabled && page === 'dev') setPage('launch')
+    if (!enabled && page === 'dev') setPage('mods')
     setFeedback({
       message: enabled
         ? copy.developerOn
         : copy.developerOff,
+      canUndo: false,
+    })
+  }
+
+  /** 切换组合卡片图标行数。0 表示不显示图标墙。 */
+  function handleComboIconRowsChange(rows: number) {
+    const next = parseComboIconRows(rows)
+    setComboIconRows(next)
+    setFeedback({
+      message: copy.comboIconRowsChanged(next),
       canUndo: false,
     })
   }
@@ -1650,11 +1764,15 @@ function AppShell({
       return
     }
     void (async () => {
-      const launchConfig = normalizeLoadOrder(config, mods)
-      const ok = await writeLocalActiveMods(launchConfig.enabled)
-      if (!ok) return
-      const settingsOk = await writeLocalModSettings(launchConfig)
-      if (!settingsOk) return
+      const wrote = await withLocalGameWrite(async () => {
+        const launchConfig = normalizeLoadOrder(config, mods)
+        const ok = await writeLocalActiveMods(launchConfig.enabled)
+        if (!ok) return false
+        const settingsOk = await writeLocalModSettings(launchConfig)
+        return settingsOk
+      })
+      if (!wrote) return
+      setLaunchingGame(true)
       try {
         const result = await launchGameViaDevServer(localGame.gameDir || install.path, uiLanguage)
         setFeedback({
@@ -1668,13 +1786,16 @@ function AppShell({
           message: (err as Error)?.message ?? copy.launchFailed,
           canUndo: false,
         })
+      } finally {
+        setLaunchingGame(false)
       }
     })()
   }
 
   function useGuiInstead() {
     setVoiceOpen(false)
-    setPage('combos')
+    setPage('mods')
+    setSavedCombosCollapsed(false)
     setFeedback({ message: copy.voiceClosed, canUndo: false })
   }
 
@@ -1699,63 +1820,10 @@ function AppShell({
     window.setTimeout(remove, 540)
   }
 
-  const navGroups: { label: string; items: { id: Page; label: string; hint?: string }[] }[] = [
-    {
-      label: copy.navGeneral,
-      items: [
-        { id: 'launch', label: copy.navLaunch },
-        { id: 'combos', label: copy.navCombos },
-        { id: 'mods', label: copy.navMods },
-        { id: 'settings', label: copy.navSettings },
-      ],
-    },
-    ...(developerMode
-      ? [
-          {
-            label: copy.navDeveloper,
-            items: [
-              {
-                id: 'dev' as Page,
-                label: copy.navModManage,
-                hint: dirtyPackageIds.size > 0 ? copy.unsavedCount(dirtyPackageIds.size) : undefined,
-              },
-            ],
-          },
-        ]
-      : []),
-  ]
-
   return (
     <div className="app" onPointerDown={handleButtonRipple}>
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden>
-            {productMark(uiLanguage)}
-          </div>
-          <div>
-            <div className="brand-name">{productName(uiLanguage)}</div>
-            <div className="brand-sub">{productSubtitle(uiLanguage)}</div>
-          </div>
-        </div>
-        <nav className="nav" aria-label={copy.navMain}>
-          {navGroups.map((g) => (
-            <div key={g.label} className="nav-group">
-              <div className="nav-group-label">{g.label}</div>
-              {g.items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`nav-item ${page === item.id ? 'is-current' : ''}`}
-                  onClick={() => setPage(item.id)}
-                  aria-current={page === item.id ? 'page' : undefined}
-                >
-                  <span>{item.label}</span>
-                  {item.hint && <span className="nav-hint">{item.hint}</span>}
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
+      {/* 启动托板钉在视口左下角，跟随屏幕，不另占一块底部分区。设置和模组管理另放到右下角。 */}
+      <div className="sidebar-dock">
         <div className="launch-dock">
           <div className="dock-current">
             <span className="dock-label">{copy.currentCombo}</span>
@@ -1786,7 +1854,9 @@ function AppShell({
                   role="menu"
                   aria-label={copy.quickSwitchCombo}
                 >
-                  {combos.map((c) => {
+                  {combos
+                    .filter((c) => c.id !== 'local-current' || activeComboId === 'local-current')
+                    .map((c) => {
                     const isActive = c.id === activeComboId
                     return (
                       <button
@@ -1820,42 +1890,110 @@ function AppShell({
             </button>
           </div>
         </div>
-        <div className="sidebar-foot">
-          <div className="small">
-            {localGame
-              ? localGame.version
-                ? copy.rimworldVersion(localGame.version)
-                : copy.gameConfigRead
-              : localGameBusy
-                ? copy.readingConfig
-                : copy.demoData}
+        {/* 接入本机后，启动托板只保留启动与切换。读取进度改到顶栏状态区。 */}
+        {!localGame && !localGameBusy && (
+          <div className="sidebar-foot">
+            <div className="sidebar-foot-info">
+              <div className="small">{copy.demoData}</div>
+            </div>
           </div>
-          <div className="small muted-light">
-            {localGame ? copy.enabledModCount(currentConfig.enabled.length) : ''}
-          </div>
+        )}
+      </div>
+
+      {/* 设置和模组管理从启动托板拆出，单独钉在右下角。再点一次当前页图标会回到模组页。 */}
+      <div className="corner-dock">
+        {/* 两个图标按钮没有可见文字。外层 span 用 data-tip 显示按钮名称；浮层不能挂在 button 上，因为 button 设了 overflow: hidden。 */}
+        <div className="sidebar-foot-actions">
+          {developerMode && (
+            <span
+              className="sidebar-icon-tip"
+              data-tip={
+                dirtyPackageIds.size > 0
+                  ? `${copy.navModManage} · ${copy.unsavedCount(dirtyPackageIds.size)}`
+                  : copy.navModManage
+              }
+            >
+              <button
+                type="button"
+                className={`icon-btn sidebar-settings-btn${page === 'dev' ? ' is-current' : ''}`}
+                aria-label={
+                  dirtyPackageIds.size > 0
+                    ? `${copy.navModManage} · ${copy.unsavedCount(dirtyPackageIds.size)}`
+                    : copy.navModManage
+                }
+                aria-current={page === 'dev' ? 'page' : undefined}
+                onClick={() => setPage(page === 'dev' ? 'mods' : 'dev')}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                </svg>
+              </button>
+            </span>
+          )}
+          <span className="sidebar-icon-tip" data-tip={copy.navSettings}>
+            <button
+              type="button"
+              className={`icon-btn sidebar-settings-btn${page === 'settings' ? ' is-current' : ''}`}
+              aria-label={copy.navSettings}
+              aria-current={page === 'settings' ? 'page' : undefined}
+              onClick={() => setPage(page === 'settings' ? 'mods' : 'settings')}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="3.2" />
+                <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.55 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.65 8.86a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.5a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15.14 4.65a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.5 9c.23.6.8 1.01 1.47 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z" />
+              </svg>
+            </button>
+          </span>
         </div>
-      </aside>
+      </div>
 
       <div className={`main${shownPage === 'mods' ? ' main-mods' : ''}`}>
         <header className="topbar">
-          <div className="topbar-title">
-            <h1 key={shownPage} className={pageClosing ? 'is-leaving' : undefined}>
-              {shownPage === 'launch'
-                ? copy.navLaunch
-                : shownPage === 'combos'
-                  ? copy.navCombos
-                  : shownPage === 'mods'
-                    ? copy.navMods
-                    : shownPage === 'settings'
-                      ? copy.navSettings
-                      : copy.navModManage}
-            </h1>
-          </div>
+          {/* 软件标题取代已废弃的页面标题。点标题回到模组页，设置页和模组管理页也能从这里返回。 */}
+          <button
+            type="button"
+            className="brand"
+            onClick={() => setPage('mods')}
+          >
+            <div className="brand-mark" aria-hidden>
+              {productMark(uiLanguage)}
+            </div>
+            <div>
+              <h1 className="brand-name">{productName(uiLanguage)}</h1>
+              <div className="brand-sub">{productSubtitle(uiLanguage)}</div>
+            </div>
+          </button>
           <div className="topbar-status">
             <span className="pill pill-plain">{copy.currentComboPill(activeCombo ? (activeCombo.id === 'local-current' ? copy.localCurrentCombo : activeCombo.name) : copy.customConfig)}</span>
             <span className={`pill ${dirty ? 'pill-warn' : 'pill-ok'}`}>
               {dirty ? copy.unsavedChanges : copy.saved}
             </span>
+            {/* 后台进度只在顶栏显示，避免按钮、托板和页面再写一遍。 */}
+            {backgroundStatus && (
+              <span className="pill pill-plain" role="status">
+                {backgroundStatus}
+              </span>
+            )}
           </div>
         </header>
 
@@ -1892,47 +2030,14 @@ function AppShell({
 
         <main
           className={`content${shownPage === 'mods' ? ' content-mods' : ''}${
-            shownPage === 'combos' ? ' content-combos' : ''
-          }${shownPage === 'dev' ? ' content-dev' : ''}${pageClosing ? ' is-leaving' : ''}`}
+            shownPage === 'dev' ? ' content-dev' : ''
+          }${pageClosing ? ' is-leaving' : ''}`}
           key={shownPage}
         >
-          {shownPage === 'launch' && (
-            <LaunchPage
-              install={install}
-              activeCombo={activeCombo}
-              config={currentConfig}
-              dirty={dirty}
-              mods={mods}
-              modById={modById}
-              imageMode={imageMode}
-              onOpenPath={() => {
-                setScanInfo('')
-                setModal({ type: 'path' })
-              }}
-              onGoCombos={() => setPage('combos')}
-              onSaveClick={() => setModal({ type: 'save' })}
-              onVoiceClick={() => setVoiceOpen(true)}
-            />
-          )}
-          {shownPage === 'combos' && (
-            <CombosPage
-              combos={combos}
-              config={currentConfig}
-              activeCombo={activeCombo}
-              activeComboId={activeComboId}
-              dirty={dirty}
-              modById={modById}
-              imageMode={imageMode}
-              onStartSwitch={startSwitchFromGui}
-              onCopyCombo={handleCopyCombo}
-              onRequestRenameCombo={(combo) => setModal({ type: 'rename-combo', combo })}
-              onRequestDeleteCombo={(combo) => setModal({ type: 'delete-combo', combo })}
-              onSaveClick={() => setModal({ type: 'save' })}
-              onVoiceClick={() => setVoiceOpen(true)}
-            />
-          )}
           {shownPage === 'mods' && (
             <ModsPage
+              savedCombosCollapsed={savedCombosCollapsed}
+              onSavedCombosCollapsedChange={setSavedCombosCollapsed}
               config={currentConfig}
               dirty={dirty}
               mods={mods}
@@ -1961,10 +2066,13 @@ function AppShell({
               }}
               onRefreshMods={handleRefreshMods}
               onStartSwitch={startSwitchFromGui}
+              onCopyCombo={handleCopyCombo}
+              onExportCombo={handleExportCombo}
               onRequestRenameCombo={(combo) => setModal({ type: 'rename-combo', combo })}
-              onGoCombos={() => setPage('combos')}
+              onRequestDeleteCombo={(combo) => setModal({ type: 'delete-combo', combo })}
               onFeedback={(message) => setFeedback({ message, canUndo: false })}
               imageMode={imageMode}
+              comboIconRows={comboIconRows}
             />
           )}
           {shownPage === 'settings' && (
@@ -1978,6 +2086,8 @@ function AppShell({
               onUsabilityTestModeChange={handleUsabilityTestModeChange}
               imageMode={imageMode}
               onImageModeChange={handleImageModeChange}
+              comboIconRows={comboIconRows}
+              onComboIconRowsChange={handleComboIconRowsChange}
               onOpenPath={() => {
                 setScanInfo('')
                 setModal({ type: 'path' })
@@ -2028,10 +2138,12 @@ function AppShell({
 
       {modalPresence.mounted && shownModal?.type === 'save' && (
         <SaveComboDialog
-          combos={combos}
+          combos={savedComboList}
           config={currentConfig}
           mods={mods}
-          defaultName={shownModal.returnTo ? copy.defaultComboName(combos.length) : ''}
+          defaultName={
+            shownModal.returnTo ? copy.defaultComboName(savedComboList.length) : ''
+          }
           writeTarget={localGame ? MODS_CONFIG_FILE_NAME : undefined}
           closing={modalPresence.closing}
           onCancel={() => setModal(null)}
@@ -2126,190 +2238,530 @@ function AppShell({
 
 function CombosPage({
   combos,
-  config,
-  activeCombo,
   activeComboId,
   dirty,
+  currentConfig,
+  currentEnabledIds,
+  onSaveClick,
   modById,
   imageMode,
+  comboIconRows,
+  savedCollapsed,
+  onToggleSavedCollapsed,
   onStartSwitch,
   onCopyCombo,
+  onExportCombo,
   onRequestRenameCombo,
   onRequestDeleteCombo,
-  onSaveClick,
-  onVoiceClick,
 }: {
   combos: Combo[]
-  config: ConfigState
-  activeCombo: Combo | null
   activeComboId: string | null
   dirty: boolean
+  currentConfig: ConfigState
+  currentEnabledIds: string[]
+  onSaveClick: () => void
   modById: Record<string, ModInfo>
   imageMode: ModImageMode
+  comboIconRows: number
+  savedCollapsed: boolean
+  onToggleSavedCollapsed: () => void
   onStartSwitch: (combo: Combo) => void
   onCopyCombo: (combo: Combo) => void
+  onExportCombo: (combo: Combo) => void
   onRequestRenameCombo: (combo: Combo) => void
   onRequestDeleteCombo: (combo: Combo) => void
-  onSaveClick: () => void
-  onVoiceClick: () => void
 }) {
   const copy = useUiCopy()
-  const language = useUiLanguage()
-  const currentChipIds = config.enabled.slice(0, ENABLED_CHIP_LIMIT)
-  const currentChipExtra = config.enabled.length - currentChipIds.length
+  const savedCombos = combos.filter((c) => c.id !== 'local-current')
+  const gameCombo = combos.find((c) => c.id === 'local-current') ?? null
+  const activeCombo = combos.find((c) => c.id === activeComboId) ?? null
+  const currentName = activeCombo
+    ? activeCombo.id === 'local-current'
+      ? copy.localCurrentCombo
+      : activeCombo.name
+    : copy.customConfig
+  /**
+   * 游戏内配置卡片只代表「当前配置不属于任何已保存组合」的情形：
+   * 当前生效的是游戏内配置且没有未保存改动时才展示；切换到任一已保存组合后它就不再存在。
+   */
+  const showGameConfigCard = Boolean(gameCombo) && activeComboId === 'local-current' && !dirty
+  const unsavedExportCombo: Combo = {
+    id: 'unsaved-current',
+    name: currentName,
+    note: copy.unsavedTempNote,
+    updatedAt: '',
+    config: currentConfig,
+  }
+  const comboBodyRef = useRef<HTMLDivElement>(null)
+  /* 窄屏组合卡横排。滚轮在卡片条上时改成左右滑动；滑到两端后不再带动整页，因为组合加模组页本身不滚动。宽屏改纵向滚动，这里不拦截。 */
+  useEffect(() => {
+    const el = comboBodyRef.current
+    if (!el || savedCollapsed) return
+    const onWheel = (e: WheelEvent) => {
+      if (window.matchMedia('(min-width: 1680px)').matches) return
+      if (el.scrollWidth <= el.clientWidth + 1) return
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+      const max = el.scrollWidth - el.clientWidth
+      const next = el.scrollLeft + e.deltaY
+      if ((e.deltaY < 0 && el.scrollLeft <= 0) || (e.deltaY > 0 && el.scrollLeft >= max - 1)) return
+      e.preventDefault()
+      el.scrollLeft = Math.max(0, Math.min(max, next))
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [savedCollapsed])
   return (
-    <div className="stack">
-      <section className="panel current-panel">
-        <div className="current-head">
-          <div>
-            <div className="eyebrow">{copy.currentConfig}</div>
-            <h2>{activeCombo ? (activeCombo.id === 'local-current' ? copy.localCurrentCombo : activeCombo.name) : copy.unsavedCustomConfig}</h2>
-            <p className="muted">
-              {dirty
-                ? copy.comboDirtyHint
-                : activeCombo
-                  ? copy.comboCleanHint
-                  : copy.comboUnsavedHint}
-            </p>
-          </div>
-          <div className="current-actions">
-            <button type="button" className="btn btn-primary" onClick={onSaveClick}>
-              {copy.saveCurrentCombo}
-            </button>
-            <button type="button" className="btn btn-voice" onClick={onVoiceClick}>
-              <span aria-hidden>🎙</span> {copy.voiceSwitch}
-            </button>
-          </div>
+    <div className="stack combos-tab">
+      <section className={`combo-saved${savedCollapsed ? ' is-collapsed' : ''}`}>
+        <div className="section-head combo-saved-head">
+          <button
+            type="button"
+            className="combo-saved-toggle"
+            aria-expanded={!savedCollapsed}
+            aria-controls="saved-combos-body"
+            title={savedCollapsed ? copy.expandSavedCombos : copy.collapseSavedCombos}
+            onClick={onToggleSavedCollapsed}
+          >
+            <span className="combo-saved-caret combo-saved-caret-narrow" aria-hidden="true">
+              {savedCollapsed ? '▸' : '▾'}
+            </span>
+            <span className="combo-saved-caret combo-saved-caret-wide" aria-hidden="true">
+              {savedCollapsed ? '▸' : '◂'}
+            </span>
+            <span className="combo-saved-title">{copy.savedCombos}</span>
+          </button>
+          <span className="muted small">{copy.comboCountHint(savedCombos.length)}</span>
         </div>
-        <div className="current-mods">
-          <span className="muted small">{copy.enabledByLoadOrder}</span>
-          {config.enabled.length === 0 ? (
-            <span className="muted small">{copy.none}</span>
-          ) : (
-            <>
-              {currentChipIds.map((id) => (
-                <span className="chip-static" key={id}>
-                  <ModIcon
-                    modId={id}
-                    name={modById[id]?.name ?? id}
-                    size={16}
-                    src={displayModImageUrl(modById[id], imageMode)}
-                  />
-                  {modById[id]?.name ?? id}
-                </span>
-              ))}
-              {currentChipExtra > 0 && (
-                <span className="chip-static chip-more" title={copy.remainingMods(currentChipExtra)}>
-                  +{currentChipExtra}
-                </span>
-              )}
-            </>
+        <div
+          id="saved-combos-body"
+          ref={comboBodyRef}
+          className="combo-saved-body"
+          hidden={savedCollapsed}
+        >
+          {savedCombos.length === 0 && !dirty && !showGameConfigCard && (
+            <p className="muted">{copy.noSavedCombos}</p>
           )}
-        </div>
-        <p className="muted small">{copy.voiceHint}</p>
-      </section>
-
-      <section className="combo-saved">
-        <div className="section-head">
-          <h2>{copy.savedCombos}</h2>
-          <span className="muted small">{copy.comboCountHint(combos.length)}</span>
-        </div>
-        {combos.length === 0 && <p className="muted">{copy.noSavedCombos}</p>}
-        <div className="combo-grid">
-          {combos.map((c) => {
-            const isActive = c.id === activeComboId
-            const isDisabled = isActive && !dirty
-            const comboName = c.id === 'local-current' ? copy.localCurrentCombo : c.name
-            return (
-              <article key={c.id} className={`combo-card ${isActive ? 'is-active' : ''}`}>
-                <div className="combo-card-head">
-                  <h3>{comboName}</h3>
-                  {isActive && <span className="pill pill-ok">{copy.inUse}</span>}
-                </div>
-                <p className="muted small combo-note">{c.note}</p>
-                <ComboModIcons
-                  enabledIds={c.config.enabled}
-                  modById={modById}
-                  imageMode={imageMode}
-                />
-                <p className="small">
-                  <strong>{copy.enabledCountLabel(c.config.enabled.length)}</strong>
-                  {summarizeEnabledNames(c.config.enabled, modById, language)}
-                </p>
-                <p className="muted small">{copy.updatedAt(c.updatedAt)}</p>
-                <div className="combo-card-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={isDisabled}
-                    onClick={() => onStartSwitch(c)}
-                  >
-                    {isActive ? (dirty ? copy.restoreCombo : copy.comboEnabled) : copy.switchToCombo}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    title={copy.copyCombo}
-                    aria-label={`${copy.copyCombo} ${comboName}`}
-                    onClick={() => onCopyCombo(c)}
-                  >
-                    {copy.copyCombo}
-                  </button>
-                  {c.id !== 'local-current' && (
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      title={copy.renameCombo}
-                      aria-label={`${copy.renameCombo} ${comboName}`}
-                      onClick={() => onRequestRenameCombo(c)}
-                    >
-                      {copy.renameCombo}
-                    </button>
-                  )}
-                  {c.id !== 'local-current' && (
-                    <button
-                      type="button"
-                      className="btn btn-danger"
-                      title={copy.deleteCombo}
-                      aria-label={`${copy.deleteCombo} ${comboName}`}
-                      onClick={() => onRequestDeleteCombo(c)}
-                    >
-                      {copy.deleteCombo}
-                    </button>
-                  )}
-                </div>
-              </article>
-            )
-          })}
+          <div className="combo-grid">
+            {showGameConfigCard && gameCombo && (
+              <TempConfigCard
+                title={copy.localCurrentCombo}
+                badges={[{ text: copy.inUse, tone: 'ok' }]}
+                selected
+                note={gameCombo.note}
+                updatedAt={gameCombo.updatedAt}
+                enabledIds={currentEnabledIds}
+                modById={modById}
+                imageMode={imageMode}
+                comboIconRows={comboIconRows}
+                menu={
+                  <ComboCardMenu
+                    comboName={copy.localCurrentCombo}
+                    items={[
+                      {
+                        id: 'copy',
+                        label: copy.copyCombo,
+                        onSelect: () => onCopyCombo(gameCombo),
+                      },
+                      {
+                        id: 'export',
+                        label: copy.exportCombo,
+                        onSelect: () => onExportCombo(gameCombo),
+                      },
+                    ]}
+                  />
+                }
+              >
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  title={copy.saveCombo}
+                  aria-label={`${copy.saveGameConfig} ${copy.localCurrentCombo}`}
+                  onClick={onSaveClick}
+                >
+                  {copy.saveGameConfig}
+                </button>
+              </TempConfigCard>
+            )}
+            {dirty && (
+              <TempConfigCard
+                title={currentName}
+                badges={[{ text: copy.inUse, tone: 'ok' }]}
+                selected
+                note={copy.unsavedTempNote}
+                updatedAt={activeCombo?.updatedAt || gameCombo?.updatedAt || ''}
+                enabledIds={currentEnabledIds}
+                modById={modById}
+                imageMode={imageMode}
+                comboIconRows={comboIconRows}
+                menu={
+                  <ComboCardMenu
+                    comboName={currentName}
+                    items={[
+                      {
+                        id: 'export',
+                        label: copy.exportCombo,
+                        onSelect: () => onExportCombo(unsavedExportCombo),
+                      },
+                    ]}
+                  />
+                }
+              >
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  title={copy.saveCombo}
+                  aria-label={`${copy.saveCombo} ${currentName}`}
+                  onClick={onSaveClick}
+                >
+                  {copy.saveGameConfig}
+                </button>
+              </TempConfigCard>
+            )}
+            {savedCombos.map((c) => {
+              const isActive = c.id === activeComboId
+              // 有未保存改动时，当前选中改到临时卡片；来源组合只保留还原入口，不再显示为启用中。
+              const isCurrentClean = isActive && !dirty
+              const comboName = c.name
+              const switchHint = isActive
+                ? dirty
+                  ? copy.restoreCombo
+                  : copy.inUse
+                : copy.switchToCombo
+              return (
+                <article
+                  key={c.id}
+                  className={`combo-card${isCurrentClean ? ' is-active is-current' : ''}`}
+                  title={switchHint}
+                  aria-label={`${comboName} · ${switchHint}`}
+                  onClick={() => {
+                    if (!isCurrentClean) onStartSwitch(c)
+                  }}
+                >
+                  <div className="combo-card-head">
+                    <div className="combo-card-head-main">
+                      <h3 title={comboName}>{comboName}</h3>
+                      {isCurrentClean && <span className="pill pill-ok">{copy.inUse}</span>}
+                    </div>
+                    <ComboCardMenu
+                      comboName={comboName}
+                      items={[
+                        {
+                          id: 'copy',
+                          label: copy.copyCombo,
+                          onSelect: () => onCopyCombo(c),
+                        },
+                        {
+                          id: 'export',
+                          label: copy.exportCombo,
+                          onSelect: () => onExportCombo(c),
+                        },
+                        {
+                          id: 'rename',
+                          label: copy.renameCombo,
+                          onSelect: () => onRequestRenameCombo(c),
+                        },
+                        {
+                          id: 'delete',
+                          label: copy.deleteCombo,
+                          danger: true,
+                          onSelect: () => onRequestDeleteCombo(c),
+                        },
+                      ]}
+                    />
+                  </div>
+                  {c.note ? <p className="muted small combo-note">{c.note}</p> : null}
+                  <ComboModIcons
+                    enabledIds={c.config.enabled}
+                    modById={modById}
+                    imageMode={imageMode}
+                    iconRows={comboIconRows}
+                  />
+                  <ComboEnabledCounts enabledIds={c.config.enabled} modById={modById} />
+                  <p className="muted small">{copy.updatedAt(c.updatedAt)}</p>
+                </article>
+              )
+            })}
+          </div>
         </div>
       </section>
     </div>
   )
 }
 
-/** 组合卡片图标墙：只画出有图的模组，超出上限时用「+N」收尾。 */
+/**
+ * 临时配置卡片：不属于已保存组合的当前配置（未保存改动 / 游戏内配置）共用同一套卡片结构。
+ * 标题、启用中徽标、保存按钮和更多按钮排在同一行；空间不够时省略标题。当前选中时加上金色边框。
+ * 保存按钮放在标题行，避免单独占一行后和旁边的已保存组合卡片高度对不齐。
+ * 未保存状态写在备注和顶栏，标题行不再加第二枚徽标，否则窄卡片会把保存按钮挤出可视范围。
+ */
+function TempConfigCard({
+  title,
+  badges,
+  selected = false,
+  note,
+  updatedAt,
+  enabledIds,
+  modById,
+  imageMode,
+  comboIconRows,
+  menu,
+  children,
+}: {
+  title: string
+  badges: Array<{ text: string; tone: 'ok' | 'warn' }>
+  selected?: boolean
+  note: string
+  updatedAt: string
+  enabledIds: string[]
+  modById: Record<string, ModInfo>
+  imageMode: ModImageMode
+  comboIconRows: number
+  menu: ReactNode
+  children: ReactNode
+}) {
+  const copy = useUiCopy()
+  return (
+    <article
+      className={`combo-card is-temp${selected ? ' is-active is-current' : ''}`}
+      aria-label={selected ? `${title} · ${badges.map((badge) => badge.text).join(' · ')}` : title}
+    >
+      <div className="combo-card-head">
+        <div className="combo-card-head-main">
+          <h3 title={title}>{title}</h3>
+          {badges.map((badge) => (
+            <span key={badge.text} className={`pill pill-${badge.tone}`}>
+              {badge.text}
+            </span>
+          ))}
+        </div>
+        <div className="combo-card-head-actions">
+          {children}
+          {menu}
+        </div>
+      </div>
+      {note ? <p className="muted small combo-note">{note}</p> : null}
+      <ComboModIcons
+        enabledIds={enabledIds}
+        modById={modById}
+        imageMode={imageMode}
+        iconRows={comboIconRows}
+      />
+      <ComboEnabledCounts enabledIds={enabledIds} modById={modById} />
+      {updatedAt ? <p className="muted small">{copy.updatedAt(updatedAt)}</p> : null}
+    </article>
+  )
+}
+
+/**
+ * 组合卡片右上角的省略菜单。菜单用 portal 挂到页面上，避免被卡片的 overflow: hidden 裁切。
+ * 点击菜单项或卡片其他区域时关闭；点省略按钮本身只切换开合。
+ */
+function ComboCardMenu({
+  comboName,
+  items,
+}: {
+  comboName: string
+  items: Array<{
+    id: string
+    label: string
+    danger?: boolean
+    onSelect: () => void
+  }>
+}) {
+  const copy = useUiCopy()
+  const [open, setOpen] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState({ top: 0, left: 0 })
+
+  useLayoutEffect(() => {
+    if (!open || !buttonRef.current) return
+    const rect = buttonRef.current.getBoundingClientRect()
+    const menuWidth = 148
+    const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8))
+    setPos({ top: rect.bottom + 4, left })
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node
+      if (buttonRef.current?.contains(target) || menuRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    const handleScroll = () => setOpen(false)
+    window.addEventListener('pointerdown', handlePointerDown)
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('scroll', handleScroll, true)
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown)
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('scroll', handleScroll, true)
+    }
+  }, [open])
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="icon-btn combo-card-more"
+        aria-label={`${copy.comboMoreActions} ${comboName}`}
+        title={copy.comboMoreActions}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => {
+          e.stopPropagation()
+          setOpen((v) => !v)
+        }}
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+          <circle cx="6" cy="12" r="1.7" />
+          <circle cx="12" cy="12" r="1.7" />
+          <circle cx="18" cy="12" r="1.7" />
+        </svg>
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="quick-menu combo-card-menu"
+            role="menu"
+            aria-label={`${copy.comboMoreActions} ${comboName}`}
+            style={{ top: pos.top, left: pos.left }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {items.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitem"
+                className={`quick-menu-item${item.danger ? ' is-danger' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setOpen(false)
+                  item.onSelect()
+                }}
+              >
+                <span className="quick-menu-name">{item.label}</span>
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
+
+/**
+ * 判断图标或「+N」是否完整落在图标区可见范围内。
+ * 允许 1 像素误差，避免亚像素布局把刚好贴边的图标判成溢出。
+ */
+function comboIconFits(container: DOMRect, node: DOMRect): boolean {
+  return (
+    node.width > 0 &&
+    node.height > 0 &&
+    node.bottom <= container.bottom + 1 &&
+    node.right <= container.right + 1 &&
+    node.top >= container.top - 1
+  )
+}
+
+/**
+ * 按图标区当前宽高，算出能完整放下的图标数量。
+ * 放不下全部图标时，末尾要留出「+N」的位置。
+ */
+function measureVisibleComboIcons(container: HTMLElement, picturedCount: number): number {
+  const iconEls = [...container.querySelectorAll<HTMLElement>('[data-combo-mod-icon]')]
+  const moreEl = container.querySelector<HTMLElement>('.combo-mod-icons-more')
+  if (container.clientWidth < 1 || container.clientHeight < 1 || iconEls.length === 0) {
+    return picturedCount
+  }
+  for (const icon of iconEls) icon.hidden = false
+  if (moreEl) moreEl.hidden = true
+  const box = container.getBoundingClientRect()
+  let fit = iconEls.filter((icon) => comboIconFits(box, icon.getBoundingClientRect())).length
+  if (fit >= iconEls.length) return iconEls.length
+  if (!moreEl) return fit
+  moreEl.hidden = false
+  while (fit > 0) {
+    for (let i = 0; i < iconEls.length; i += 1) iconEls[i].hidden = i >= fit
+    moreEl.textContent = `+${iconEls.length - fit}`
+    const lastIcon = iconEls[fit - 1]
+    if (
+      lastIcon &&
+      comboIconFits(box, lastIcon.getBoundingClientRect()) &&
+      comboIconFits(box, moreEl.getBoundingClientRect())
+    ) {
+      break
+    }
+    fit -= 1
+  }
+  if (fit === 0) {
+    for (const icon of iconEls) icon.hidden = true
+    moreEl.textContent = `+${iconEls.length}`
+  }
+  return fit
+}
+
+/**
+ * 组合卡片图标墙：只画出有图的模组，按设置的行数和分配到的空间填满，其余用「+N」省略。
+ *
+ * 维护说明 · 联动
+ *   设置里的图标行数限制这块区域的最大高度。宽窄屏切换、折叠组合栏、行数变化时，这里按新尺寸重算可见数量。
+ *
+ * 维护说明 · 易错
+ *   行数为 0 时整块不画。测量前先展开全部图标，再决定截断位置。区域宽高为 0 时先保留全部，等布局完成后再测。
+ *   不要给这块区域加滚动条。
+ */
 function ComboModIcons({
   enabledIds,
   modById,
   imageMode,
+  iconRows,
 }: {
   enabledIds: string[]
   modById: Record<string, ModInfo>
   imageMode: ModImageMode
+  iconRows: number
 }) {
   const copy = useUiCopy()
   const picturedIds = enabledIds.filter((id) =>
     hasVisibleModImage(id, displayModImageUrl(modById[id], imageMode), imageMode),
   )
-  const shownIds = picturedIds.slice(0, COMBO_ICON_LIMIT)
-  const extra = picturedIds.length - shownIds.length
-  if (shownIds.length === 0) return null
+  const picturedKey = picturedIds.join('\0')
+  const containerRef = useRef<HTMLDivElement>(null)
+  const [shownCount, setShownCount] = useState(picturedIds.length)
+  const extra = picturedIds.length - shownCount
+  const iconMaxHeight = iconRows * MOD_ICON_COMBO_SIZE + Math.max(0, iconRows - 1) * 5
+
+  useLayoutEffect(() => {
+    const el = containerRef.current
+    if (!el || picturedIds.length === 0 || iconRows <= 0) return
+    const applyMeasure = () => {
+      const next = measureVisibleComboIcons(el, picturedIds.length)
+      setShownCount((prev) => (prev === next ? prev : next))
+    }
+    applyMeasure()
+    const observer = new ResizeObserver(applyMeasure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [picturedKey, imageMode, picturedIds.length, iconRows])
+
+  if (iconRows <= 0 || picturedIds.length === 0) return null
   return (
-    <div className="combo-mod-icons">
-      {shownIds.map((id) => {
+    <div
+      className="combo-mod-icons"
+      ref={containerRef}
+      style={{ ['--combo-icon-max-height' as string]: `${iconMaxHeight}px` }}
+    >
+      {picturedIds.map((id, index) => {
         const preview = displayModImageIsPreview(modById[id], imageMode)
         return (
-          <span key={id} title={modById[id]?.name ?? id}>
+          <span key={id} data-combo-mod-icon="" hidden={index >= shownCount} title={modById[id]?.name ?? id}>
             <ModIcon
               modId={id}
               name={modById[id]?.name ?? id}
@@ -2320,11 +2772,13 @@ function ComboModIcons({
           </span>
         )
       })}
-      {extra > 0 && (
-        <span className="combo-mod-icons-more" title={copy.remainingPicturedMods(extra)}>
-          +{extra}
-        </span>
-      )}
+      <span
+        className="combo-mod-icons-more"
+        hidden={extra <= 0}
+        title={copy.remainingPicturedMods(Math.max(extra, 0))}
+      >
+        +{Math.max(extra, 0)}
+      </span>
     </div>
   )
 }
@@ -2333,6 +2787,8 @@ type ModColumn = 'enabled' | 'disabled'
 type DropZone = 'before' | 'after' | 'group'
 
 function ModsPage({
+  savedCombosCollapsed,
+  onSavedCombosCollapsedChange,
   config,
   dirty,
   mods,
@@ -2355,11 +2811,16 @@ function ModsPage({
   onOpenImport,
   onRefreshMods,
   onStartSwitch,
+  onCopyCombo,
+  onExportCombo,
   onRequestRenameCombo,
-  onGoCombos,
+  onRequestDeleteCombo,
   onFeedback,
   imageMode,
+  comboIconRows,
 }: {
+  savedCombosCollapsed: boolean
+  onSavedCombosCollapsedChange: (collapsed: boolean) => void
   config: ConfigState
   dirty: boolean
   mods: ModInfo[]
@@ -2390,10 +2851,13 @@ function ModsPage({
   onOpenImport: () => void
   onRefreshMods: () => void
   onStartSwitch: (combo: Combo) => void
+  onCopyCombo: (combo: Combo) => void
+  onExportCombo: (combo: Combo) => void
   onRequestRenameCombo: (combo: Combo) => void
-  onGoCombos: () => void
+  onRequestDeleteCombo: (combo: Combo) => void
   onFeedback: (message: string) => void
   imageMode: ModImageMode
+  comboIconRows: number
 }) {
   const copy = useUiCopy()
   const language = useUiLanguage()
@@ -2412,6 +2876,128 @@ function ModsPage({
   const [comboMenuOpen, setComboMenuOpen] = useState(false)
   const comboMenuPresence = usePresence(comboMenuOpen, MOTION.dur3)
   const comboMenuRef = useRef<HTMLDivElement>(null)
+  /** 模组列表区是否折叠；与「已保存的组合」各自独立收纳在同一页内。 */
+  const [modsCollapsed, setModsCollapsed] = useState(false)
+  const modsScrollRef = useRef<HTMLDivElement>(null)
+
+  // ---- 模组列表虚拟化：两列各自独立滚动，只渲染视口附近节点，其余用上下留白占位。 ----
+  const VIRTUAL_GAP = 8
+  const VIRTUAL_OVERSCAN = 600
+  const columnScrollerRefs = useRef<Record<ModColumn, HTMLDivElement | null>>({
+    disabled: null,
+    enabled: null,
+  })
+  const columnListRefs = useRef<Record<ModColumn, HTMLUListElement | null>>({
+    disabled: null,
+    enabled: null,
+  })
+  /** 每列已测量过的节点高度：键为布局节点键（mod:xxx / group:xxx）。 */
+  const [nodeHeightsCache] = useState<Record<ModColumn, Map<string, number>>>(() => ({
+    disabled: new Map(),
+    enabled: new Map(),
+  }))
+  const columnWidthRef = useRef<Record<ModColumn, number>>({ disabled: 0, enabled: 0 })
+  const columnScrollRafRef = useRef<Record<ModColumn, number | null>>({
+    disabled: null,
+    enabled: null,
+  })
+  const [columnScrollTop, setColumnScrollTop] = useState<Record<ModColumn, number>>({
+    disabled: 0,
+    enabled: 0,
+  })
+  const [columnViewport, setColumnViewport] = useState<
+    Record<ModColumn, { height: number; width: number }>
+  >({
+    disabled: { height: 600, width: 360 },
+    enabled: { height: 600, width: 360 },
+  })
+  const [measureVersion, setMeasureVersion] = useState(0)
+
+  useEffect(() => {
+    const rafMap = columnScrollRafRef.current
+    return () => {
+      for (const col of ['disabled', 'enabled'] as const) {
+        const raf = rafMap[col]
+        if (raf !== null) cancelAnimationFrame(raf)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    const update = () => {
+      let widthChanged = false
+      for (const col of ['disabled', 'enabled'] as const) {
+        const scroller = columnScrollerRefs.current[col]
+        if (!scroller) continue
+        const height = scroller.clientHeight
+        const width = columnListRefs.current[col]?.clientWidth ?? scroller.clientWidth
+        // 折叠隐藏时高度为 0，保留上一次的视口尺寸，展开后 ResizeObserver 会再次触发。
+        if (height <= 0 || width <= 0) continue
+        if (Math.abs(columnWidthRef.current[col] - width) > 1) {
+          columnWidthRef.current[col] = width
+          nodeHeightsCache[col].clear()
+          widthChanged = true
+        }
+        setColumnViewport((prev) => {
+          const cur = prev[col]
+          if (Math.abs(cur.height - height) < 1 && Math.abs(cur.width - width) < 1) return prev
+          return { ...prev, [col]: { height, width } }
+        })
+      }
+      if (widthChanged) setMeasureVersion((v) => v + 1)
+    }
+    const observer = new ResizeObserver(update)
+    for (const col of ['disabled', 'enabled'] as const) {
+      const scroller = columnScrollerRefs.current[col]
+      if (scroller) observer.observe(scroller)
+    }
+    update()
+    return () => observer.disconnect()
+  }, [nodeHeightsCache])
+
+  /** 渲染后测量当前窗口中各节点的真实高度，回填缓存以校正上下占位高度。 */
+  useLayoutEffect(() => {
+    let changed = false
+    for (const col of ['disabled', 'enabled'] as const) {
+      const list = columnListRefs.current[col]
+      if (!list) continue
+      const heights = nodeHeightsCache[col]
+      for (const child of Array.from(list.children)) {
+        if (!(child instanceof HTMLElement)) continue
+        const key = child.dataset.vnode
+        if (!key) continue
+        const height = child.getBoundingClientRect().height
+        if (height <= 0) continue
+        const prev = heights.get(key)
+        if (prev === undefined || Math.abs(prev - height) > 0.5) {
+          heights.set(key, height)
+          changed = true
+        }
+      }
+    }
+    if (changed) setMeasureVersion((v) => v + 1)
+  }, [
+    measureVersion,
+    columnScrollTop,
+    columnViewport,
+    disabledLayout,
+    layout,
+    drag,
+    collapsedGroups,
+    modsCollapsed,
+    nodeHeightsCache,
+  ])
+
+  function handleColumnScroll(col: ModColumn) {
+    if (columnScrollRafRef.current[col] !== null) return
+    columnScrollRafRef.current[col] = requestAnimationFrame(() => {
+      columnScrollRafRef.current[col] = null
+      const scroller = columnScrollerRefs.current[col]
+      if (!scroller) return
+      const next = scroller.scrollTop
+      setColumnScrollTop((prev) => (prev[col] === next ? prev : { ...prev, [col]: next }))
+    })
+  }
   /** 当前打开 Mod 设置弹窗的目标模组；null 表示弹窗关闭。 */
   const [settingsModId, setSettingsModId] = useState<string | null>(null)
   const settingsTarget = settingsModId ? (byId[settingsModId] ?? null) : null
@@ -2756,11 +3342,19 @@ function ModsPage({
     return (
       <li
         key={id}
-        className={`mod-row ${isEnabled ? '' : 'mod-row-off'} ${
-          isDragging ? 'is-dragging' : ''
-        } ${dropBefore ? 'drop-before' : ''} ${dropAfter ? 'drop-after' : ''} ${
-          dropGroup ? 'drop-group' : ''
-        }${mod.previewUrl ? ' has-preview' : ''}${isOfficial ? ' is-order-locked' : ''}`}
+        className={[
+          'mod-row',
+          isEnabled ? 'is-enabled' : 'is-disabled mod-row-off',
+          isDragging ? 'is-dragging' : '',
+          dropBefore ? 'drop-before' : '',
+          dropAfter ? 'drop-after' : '',
+          dropGroup ? 'drop-group' : '',
+          mod.previewUrl ? 'has-preview' : '',
+          isOfficial ? 'is-order-locked' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        data-vnode={modNodeKey(id)}
         draggable={!isOfficial}
         aria-posinset={siblingIndex + 1}
         aria-setsize={siblingCount}
@@ -2780,12 +3374,11 @@ function ModsPage({
             draggable={false}
           />
         )}
-        {/* 仅「已启用」列显示行内前导序号（加载顺序）；「未启用」列顺序不参与加载，隐藏数字以免误导。 */}
-        {isEnabled && (
-          <div className="mod-order" aria-hidden="true">
-            {order}
-          </div>
-        )}
+        {/* 两种卡片共用同一套前导序号槽位，保持正文左对齐一致；
+            仅「已启用」列显示加载序号，「未启用」列不参与加载，只留空槽不显示数字。 */}
+        <div className="mod-order" aria-hidden="true">
+          {isEnabled ? order : null}
+        </div>
         <div className="mod-body">
           <div className="mod-main">
             {/* 图标与名称、版本号+作者作为一个头部子分组；图标相对两行文字垂直居中。
@@ -2940,7 +3533,11 @@ function ModsPage({
     const dropClass =
       activeDrop?.side === 'before' ? ' drop-before' : activeDrop?.side === 'after' ? ' drop-after' : ''
     return (
-      <li key={key} className={`mod-group${collapsed ? ' is-collapsed' : ''}${dropClass}`}>
+      <li
+        key={key}
+        data-vnode={key}
+        className={`mod-group${collapsed ? ' is-collapsed' : ''}${dropClass}`}
+      >
         <div
           className="mod-group-head"
           onDragOver={(e) => handleGroupHeadDragOver(e, col, key)}
@@ -3022,13 +3619,58 @@ function ModsPage({
     )
   }
 
-  function renderNodes(nodes: ModLayoutNode[], col: ModColumn) {
-    return nodes.map((node, index) =>
-      node.kind === 'mod'
-        ? renderRow(node.id, col, index, nodes.length)
-        : renderGroup(node, col, index, nodes.length),
-    )
+  /**
+   * 按当前滚动位置计算要渲染的节点区间，并用上下 padding 预留未渲染节点的高度。
+   * 拖拽进行中时源列临时渲染完整列表，避免被拖动的源卡片滚出窗口后卸载导致拖拽中断。
+   */
+  function renderVirtualNodes(nodes: ModLayoutNode[], col: ModColumn) {
+    if (drag && drag.from === col) {
+      return {
+        items: nodes.map((node, index) =>
+          node.kind === 'mod'
+            ? renderRow(node.id, col, index, nodes.length)
+            : renderGroup(node, col, index, nodes.length),
+        ),
+        paddingTop: 0,
+        paddingBottom: 0,
+      }
+    }
+    const heights = nodeHeightsCache[col]
+    const viewport = columnViewport[col]
+    // 模组卡片宽度撑满列内宽度、高宽比固定 360/640；未测量的分组先按标题高度估算。
+    const estimateMod = Math.max(120, Math.round(viewport.width * (360 / 640)))
+    const offsets = new Array<number>(nodes.length + 1)
+    offsets[0] = 0
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i]
+      const estimated = node.kind === 'mod' ? estimateMod : 120
+      const height = heights.get(layoutNodeKey(node)) ?? estimated
+      offsets[i + 1] = offsets[i] + height + VIRTUAL_GAP
+    }
+    const topThreshold = Math.max(0, columnScrollTop[col] - VIRTUAL_OVERSCAN)
+    const bottomThreshold = columnScrollTop[col] + viewport.height + VIRTUAL_OVERSCAN
+    let start = 0
+    while (start < nodes.length && offsets[start + 1] <= topThreshold) start += 1
+    let end = start
+    while (end < nodes.length && offsets[end] < bottomThreshold) end += 1
+    const items: ReturnType<typeof renderRow>[] = []
+    for (let i = start; i < end; i += 1) {
+      const node = nodes[i]
+      items.push(
+        node.kind === 'mod'
+          ? renderRow(node.id, col, i, nodes.length)
+          : renderGroup(node, col, i, nodes.length),
+      )
+    }
+    return {
+      items,
+      paddingTop: offsets[start],
+      paddingBottom: offsets[nodes.length] - offsets[end],
+    }
   }
+
+  const disabledVirtual = renderVirtualNodes(disabledLayout, 'disabled')
+  const enabledVirtual = renderVirtualNodes(layout, 'enabled')
 
   const columnClass = (col: ModColumn) =>
     `panel mods-column${
@@ -3039,6 +3681,44 @@ function ModsPage({
 
   return (
     <div className="mods-page">
+      <div className="mods-scroll" ref={modsScrollRef}>
+        <CombosPage
+          combos={combos}
+          activeComboId={activeComboId}
+          dirty={dirty}
+          currentConfig={config}
+          currentEnabledIds={enabledIds}
+          onSaveClick={onSaveClick}
+          modById={byId}
+          imageMode={imageMode}
+          comboIconRows={comboIconRows}
+          savedCollapsed={savedCombosCollapsed}
+          onToggleSavedCollapsed={() => onSavedCombosCollapsedChange(!savedCombosCollapsed)}
+          onStartSwitch={onStartSwitch}
+          onCopyCombo={onCopyCombo}
+          onExportCombo={onExportCombo}
+          onRequestRenameCombo={onRequestRenameCombo}
+          onRequestDeleteCombo={onRequestDeleteCombo}
+        />
+
+        <section className={`combo-saved mods-section${modsCollapsed ? ' is-collapsed' : ''}`}>
+          <div className="section-head combo-saved-head">
+            <button
+              type="button"
+              className="combo-saved-toggle"
+              aria-expanded={!modsCollapsed}
+              aria-controls="mods-section-body"
+              title={modsCollapsed ? copy.expandModsList : copy.collapseModsList}
+              onClick={() => setModsCollapsed((v) => !v)}
+            >
+              <span className="combo-saved-caret" aria-hidden="true">
+                {modsCollapsed ? '▸' : '▾'}
+              </span>
+              <span className="combo-saved-title">{copy.navMods}</span>
+            </button>
+            <span className="muted small">{copy.modsSummary(mods.length, enabledIds.length)}</span>
+          </div>
+          <div id="mods-section-body" className="combo-saved-body" hidden={modsCollapsed}>
       <div className="mods-columns">
         <section className={columnClass('disabled')} aria-label={copy.disabledMods}>
           <div className="mods-column-head">
@@ -3052,14 +3732,27 @@ function ModsPage({
           </div>
           <div
             className="mods-column-body"
+            ref={(el) => {
+              columnScrollerRefs.current.disabled = el
+            }}
+            onScroll={() => handleColumnScroll('disabled')}
             onDragOver={(e) => handleAppendDragOver(e, 'disabled')}
             onDrop={(e) => handleDrop(e, 'disabled')}
           >
             {disabledIds.length === 0 && !drag && (
               <p className="muted mods-column-empty">{copy.allInstalledEnabled}</p>
             )}
-            <ul className="mod-list">
-              {renderNodes(disabledLayout, 'disabled')}
+            <ul
+              className="mod-list"
+              ref={(el) => {
+                columnListRefs.current.disabled = el
+              }}
+              style={{
+                paddingTop: disabledVirtual.paddingTop,
+                paddingBottom: disabledVirtual.paddingBottom,
+              }}
+            >
+              {disabledVirtual.items}
               {drag && (
                 <li
                   className={`mod-drop-tail${
@@ -3091,14 +3784,27 @@ function ModsPage({
           </div>
           <div
             className="mods-column-body"
+            ref={(el) => {
+              columnScrollerRefs.current.enabled = el
+            }}
+            onScroll={() => handleColumnScroll('enabled')}
             onDragOver={(e) => handleAppendDragOver(e, 'enabled')}
             onDrop={(e) => handleDrop(e, 'enabled')}
           >
             {enabledIds.length === 0 && !drag && (
               <p className="muted mods-column-empty">{copy.noneEnabled}</p>
             )}
-            <ul className="mod-list">
-              {renderNodes(layout, 'enabled')}
+            <ul
+              className="mod-list"
+              ref={(el) => {
+                columnListRefs.current.enabled = el
+              }}
+              style={{
+                paddingTop: enabledVirtual.paddingTop,
+                paddingBottom: enabledVirtual.paddingBottom,
+              }}
+            >
+              {enabledVirtual.items}
               {drag && (
                 <li
                   className={`mod-drop-tail${
@@ -3115,6 +3821,9 @@ function ModsPage({
                 </li>
               )}
             </ul>
+          </div>
+        </section>
+      </div>
           </div>
         </section>
       </div>
@@ -3152,7 +3861,9 @@ function ModsPage({
                 role="menu"
                 aria-label={copy.loadCombo}
               >
-                {combos.map((c) => {
+                {combos
+                  .filter((c) => c.id !== 'local-current' || activeComboId === 'local-current')
+                  .map((c) => {
                   const isActive = c.id === activeComboId
                   const comboName = c.id === 'local-current' ? copy.localCurrentCombo : c.name
                   return (
@@ -3197,7 +3908,8 @@ function ModsPage({
                   className="quick-menu-item mods-dock-menu-manage"
                   onClick={() => {
                     setComboMenuOpen(false)
-                    onGoCombos()
+                    onSavedCombosCollapsedChange(false)
+                    modsScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
                   }}
                 >
                   <span className="quick-menu-name">{copy.manageAllCombos}</span>
@@ -3209,7 +3921,7 @@ function ModsPage({
             {copy.importMods}
           </button>
           <button type="button" className="btn" disabled={refreshing} onClick={onRefreshMods}>
-            {refreshing ? copy.refreshing : copy.refreshList}
+            {copy.refreshList}
           </button>
         </div>
       </div>
@@ -3319,7 +4031,9 @@ function ModCardControls({
         </button>
         <button
           type="button"
-          className={`btn btn-small${isEnabled ? ' btn-quiet' : ''}`}
+          className={`btn btn-small mod-toggle-btn ${
+            isEnabled ? 'is-disable-action btn-quiet' : 'is-enable-action'
+          }`}
           onClick={onToggle}
         >
           {isEnabled ? copy.disable : copy.enable}
@@ -3738,111 +4452,6 @@ function CheckToggle({
   )
 }
 
-function LaunchPage({
-  install,
-  activeCombo,
-  config,
-  dirty,
-  mods,
-  modById,
-  imageMode,
-  onOpenPath,
-  onGoCombos,
-  onSaveClick,
-  onVoiceClick,
-}: {
-  install: Install
-  activeCombo: Combo | null
-  config: ConfigState
-  dirty: boolean
-  mods: ModInfo[]
-  modById: Record<string, ModInfo>
-  imageMode: ModImageMode
-  onOpenPath: () => void
-  onGoCombos: () => void
-  onSaveClick: () => void
-  onVoiceClick: () => void
-}) {
-  const copy = useUiCopy()
-  const enabledCount = config.enabled.length
-  let modifiedSettingCount = 0
-  for (const mod of mods) {
-    if (!config.enabled.includes(mod.id)) continue
-    for (const s of mod.settings) {
-      const value = config.settings[`${mod.id}:${s.key}`] ?? s.defaultValue
-      if (isModifiedSetting(mod.id, s.key, value, mods)) modifiedSettingCount++
-    }
-  }
-  return (
-    <div className="stack">
-      <section className="panel launch-panel">
-        <div className="eyebrow">{copy.currentCombo}</div>
-        <div className="launch-title-row">
-          <h2 className="launch-title">{activeCombo ? (activeCombo.id === 'local-current' ? copy.localCurrentCombo : activeCombo.name) : copy.unsavedCustomConfig}</h2>
-          <span className={`pill ${dirty ? 'pill-warn' : 'pill-ok'}`}>
-            {dirty ? copy.unsavedChanges : copy.saved}
-          </span>
-        </div>
-        <p className="muted">
-          {dirty
-            ? copy.launchDirtyHint
-            : activeCombo?.id === 'local-current'
-              ? (/\d/.test(install.version) ? copy.gameVersionNote(install.version) : copy.readFromCurrentConfig)
-              : activeCombo?.note ?? copy.launchUnsavedHint}
-        </p>
-        <div className="current-mods">
-          <span className="muted small">{copy.enabledByLoadOrder}</span>
-          {config.enabled.slice(0, ENABLED_CHIP_LIMIT).map((id) => (
-            <span className="chip-static" key={id}>
-              <ModIcon
-                modId={id}
-                name={modById[id]?.name ?? id}
-                size={16}
-                src={displayModImageUrl(modById[id], imageMode)}
-              />
-              {modById[id]?.name ?? id}
-            </span>
-          ))}
-          {config.enabled.length > ENABLED_CHIP_LIMIT && (
-            <span
-              className="chip-static chip-more"
-              title={copy.remainingMods(config.enabled.length - ENABLED_CHIP_LIMIT)}
-            >
-              +{config.enabled.length - ENABLED_CHIP_LIMIT}
-            </span>
-          )}
-        </div>
-        <p className="muted small">
-          {copy.launchSummary(enabledCount, modifiedSettingCount)}
-        </p>
-        <div className="launch-actions">
-          <button type="button" className="btn btn-primary" onClick={onSaveClick}>
-            {copy.saveCurrentCombo}
-          </button>
-          <button type="button" className="btn btn-voice" onClick={onVoiceClick}>
-            <span aria-hidden>🎙</span> {copy.voiceSwitchCombo}
-          </button>
-          <button type="button" className="btn" onClick={onGoCombos}>
-            {copy.manageCombos}
-          </button>
-        </div>
-        <div className="launch-path-row">
-          <span className="muted small">{copy.launchPath}</span>
-          <span className="launch-path-text">
-            <PlatformBadge platform={install.platform} /> {install.path}
-          </span>
-          <button type="button" className="link-btn" onClick={onOpenPath}>
-            {copy.changeLaunchPath}
-          </button>
-        </div>
-      </section>
-      <p className="muted small">
-        {copy.launchPathHint}
-      </p>
-    </div>
-  )
-}
-
 function PathDialog({
   installs,
   currentId,
@@ -4065,11 +4674,7 @@ function PathDialog({
               disabled={usabilityTestMode || !localGameSupported || localGameBusy}
               onClick={onPickLocalGame}
             >
-              {localGameBusy
-                ? copy.reading
-                : localGameName
-                  ? copy.reselectConfigDir
-                  : copy.pickConfigDir}
+              {localGameName ? copy.reselectConfigDir : copy.pickConfigDir}
             </button>
             {localGameName && (
               <button type="button" className="btn btn-quiet" onClick={onLeaveLocalGame}>
@@ -4094,7 +4699,7 @@ function PathDialog({
             onClick={onRescan}
             disabled={usabilityTestMode || scanning}
           >
-            {scanning ? copy.scanning : copy.rescan}
+            {copy.rescan}
           </button>
         </div>
       </div>
@@ -4112,6 +4717,8 @@ function SettingsPage({
   onUsabilityTestModeChange,
   imageMode,
   onImageModeChange,
+  comboIconRows,
+  onComboIconRowsChange,
   onOpenPath,
 }: {
   install: Install
@@ -4123,6 +4730,8 @@ function SettingsPage({
   onUsabilityTestModeChange: (enabled: boolean) => void
   imageMode: ModImageMode
   onImageModeChange: (mode: ModImageMode) => void
+  comboIconRows: number
+  onComboIconRowsChange: (rows: number) => void
   onOpenPath: () => void
 }) {
   const copy = useUiCopy()
@@ -4196,6 +4805,29 @@ function SettingsPage({
               options={[copy.imageModeIcon, copy.imageModeFill, copy.imageModePreview]}
               ariaLabel={copy.modImages}
               onChange={(label) => onImageModeChange(imageModeFromLabel(label))}
+            />
+          </div>
+          <div className="settings-row">
+            <span>
+              <strong>{copy.comboIconRows}</strong>
+              <span className="muted small settings-desc">
+                {copy.comboIconRowsHint}
+              </span>
+            </span>
+            <AnimatedSelect
+              value={comboIconRows === 0 ? copy.comboIconRowsNone : copy.comboIconRowsCount(comboIconRows)}
+              options={[
+                copy.comboIconRowsNone,
+                copy.comboIconRowsCount(1),
+                copy.comboIconRowsCount(2),
+                copy.comboIconRowsCount(3),
+                copy.comboIconRowsCount(4),
+                copy.comboIconRowsCount(5),
+              ]}
+              ariaLabel={copy.comboIconRows}
+              onChange={(label) =>
+                onComboIconRowsChange(label === copy.comboIconRowsNone ? 0 : Number.parseInt(label, 10))
+              }
             />
           </div>
           <label className="settings-row">

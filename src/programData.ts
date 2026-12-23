@@ -11,13 +11,14 @@
 
 import type { WorkshopDraft } from './types'
 import type { ModImageMode } from './liveModIcons'
-import { parseModImageMode } from './liveModIcons'
+import { parseComboIconRows, parseModImageMode } from './liveModIcons'
 
 export interface ProgramSettings {
   uiLanguage: '简体中文' | 'English'
   developerMode: boolean
   usabilityTestMode: boolean
   modImageMode: ModImageMode
+  comboIconRows: number
 }
 
 export interface ProgramDataBundle {
@@ -35,6 +36,11 @@ function parseSettings(value: unknown): ProgramSettings | null {
     developerMode: record.developerMode === true,
     usabilityTestMode: record.usabilityTestMode === true,
     modImageMode: parseModImageMode(typeof record.modImageMode === 'string' ? record.modImageMode : null),
+    comboIconRows: parseComboIconRows(
+      typeof record.comboIconRows === 'number' || typeof record.comboIconRows === 'string'
+        ? record.comboIconRows
+        : null,
+    ),
   }
 }
 

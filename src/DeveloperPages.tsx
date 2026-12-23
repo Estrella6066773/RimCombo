@@ -19,6 +19,7 @@ import type {
     WorkshopMedia,
 } from './types'
 import { uiCopyDev, type UiCopyDev } from './uiCopyDev'
+import { useReportBackgroundTask } from './backgroundStatus'
 import { useUiCopy, useUiCopyDev, useUiLanguage } from './uiLanguage'
 
 interface ConfirmRequest {
@@ -422,6 +423,7 @@ export function DeveloperWorkspace({
     const tutorial = workspaceTutorial(copy)
     const [picking, setPicking] = useState(false)
     const [wsError, setWsError] = useState('')
+    useReportBackgroundTask('read-workspace', picking ? copy.readingFolder : null)
     const localSupported = canUseLocalWorkspace()
     const mod = mods.find((m) => m.id === selectedModId) ?? mods[0]
     const savedFor = (m: DevMod): DevPackage =>
@@ -478,7 +480,7 @@ export function DeveloperWorkspace({
                             disabled={picking || !localSupported}
                             onClick={() => void pickWorkspace()}
                         >
-                            {picking ? copy.readingFolder : copy.pickLocalWorkspace}
+                            {copy.pickLocalWorkspace}
                         </button>
                     )}
                 </div>
@@ -645,6 +647,8 @@ function PackageModule({
     const [error, setError] = useState('')
     const [saving, setSaving] = useState(false)
     const [processingImage, setProcessingImage] = useState<'icon' | 'cover' | null>(null)
+    useReportBackgroundTask('save-package', saving ? copy.writing : null)
+    useReportBackgroundTask('process-package-image', processingImage ? copy.processingPackageImage : null)
     const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
     const iconInputRef = useRef<HTMLInputElement>(null)
     const coverInputRef = useRef<HTMLInputElement>(null)
@@ -957,11 +961,6 @@ function PackageModule({
                                 </li>
                             )}
                         </ul>
-                        {processingImage && (
-                            <p className="muted small studio-media-note">
-                                {copy.processingPackageImage}
-                            </p>
-                        )}
                         {draft.icon?.compression && (
                             <p className="small studio-media-note studio-media-ok">
                                 {copy.compressionLine(
@@ -1053,7 +1052,7 @@ function PackageModule({
                             disabled={!dirty || saving}
                             onClick={requestSave}
                         >
-                            {saving ? copy.writing : copy.savePackage}
+                            {copy.savePackage}
                         </button>
                         <button
                             type="button"
@@ -1293,6 +1292,7 @@ function WorkshopModule({
     const [selectedMediaUrl, setSelectedMediaUrl] = useState<string | null>(null)
     const [mediaError, setMediaError] = useState('')
     const [mediaBusy, setMediaBusy] = useState(false)
+    useReportBackgroundTask('process-workshop-image', mediaBusy ? copy.processingWorkshopImage : null)
     const coverInputRef = useRef<HTMLInputElement>(null)
     const galleryInputRef = useRef<HTMLInputElement>(null)
     const [upload, setUpload] = useState<{
@@ -1300,6 +1300,10 @@ function WorkshopModule({
         progress: number
         willFail: boolean
     }>({ phase: 'idle', progress: 0, willFail: false })
+    useReportBackgroundTask(
+        'upload-workshop',
+        upload.phase === 'uploading' ? copy.uploadingSteam : null,
+    )
 
     useEffect(() => {
         if (upload.phase !== 'uploading') return
@@ -2068,11 +2072,6 @@ function WorkshopModule({
                                 </button>
                             </li>
                         </ul>
-                        {mediaBusy && (
-                            <p className="muted small studio-media-note">
-                                {copy.processingWorkshopImage}
-                            </p>
-                        )}
                         {media.cover?.compression && (
                             <p className="small studio-media-note studio-media-ok">
                                 {copy.compressionLine(
@@ -2302,7 +2301,7 @@ function WorkshopModule({
                         )}
                         {upload.phase === 'uploading' && (
                             <button type="button" className="btn btn-primary" disabled>
-                                {copy.uploading}
+                                {copy.uploadSimBtn}
                             </button>
                         )}
                         {upload.phase === 'success' && (
@@ -2322,7 +2321,6 @@ function WorkshopModule({
                 {upload.phase === 'uploading' && (
                     <div className="upload-status" role="status" aria-live="polite">
                         <div className="upload-status-head">
-                            <span>{copy.uploadingSteam}</span>
                             <span className="upload-percent">{upload.progress}%</span>
                         </div>
                         <div

@@ -9,6 +9,7 @@
 //   Setup.json 不存在时返回空设置，由页面决定是否从浏览器旧存储迁入。
 //   界面语言只接受「简体中文」或「English」。
 //   模组图片只接受 icon、preview-fill、preview。
+//   组合卡片图标行数只接受 0 到 5 的整数，0 表示不显示。缺键、null、空字符串回到默认 3 行。不要把 null 交给 Number()，否则会得到 0。
 
 import { programDataDir, programDataFile, readJsonFile, writeJsonFile } from './programData.mjs'
 
@@ -29,6 +30,14 @@ function parseImageMode(value) {
   return 'icon'
 }
 
+function parseComboIconRows(value) {
+  // Number(null) 是 0，缺省值必须先拦住，否则会把「未设置」读成「不显示」。
+  if (value === null || value === undefined || value === '') return 3
+  const rows = typeof value === 'number' ? value : Number(value)
+  if (!Number.isInteger(rows) || rows < 0 || rows > 5) return 3
+  return rows
+}
+
 function parseLanguage(value) {
   return value === 'English' ? 'English' : '简体中文'
 }
@@ -43,6 +52,7 @@ export function readProgramSettings() {
     developerMode: parsed.developerMode === true,
     usabilityTestMode: parsed.usabilityTestMode === true,
     modImageMode: parseImageMode(parsed.modImageMode),
+    comboIconRows: parseComboIconRows(parsed.comboIconRows),
   }
 }
 
@@ -56,6 +66,7 @@ export function writeProgramSettings(settings) {
     developerMode: settings.developerMode === true,
     usabilityTestMode: settings.usabilityTestMode === true,
     modImageMode: parseImageMode(settings.modImageMode),
+    comboIconRows: parseComboIconRows(settings.comboIconRows),
   }
   writeJsonFile(programDataFile(SETTINGS_FILE), next)
   return {
@@ -63,6 +74,7 @@ export function writeProgramSettings(settings) {
     developerMode: next.developerMode,
     usabilityTestMode: next.usabilityTestMode,
     modImageMode: next.modImageMode,
+    comboIconRows: next.comboIconRows,
   }
 }
 

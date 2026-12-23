@@ -7,18 +7,20 @@
 //   组合卡片用 hasVisibleModImage 判断是否画出该模组。
 //   displayModImageIsPreview 告诉卡片当前图是封面还是图标，用来选择 16:9 或正方形。
 //   标准尺寸常量给 Mod 页卡片和组合卡片共用：封面 640×360，图标 64 或 32。
+//   parseComboIconRows 把设置里的组合卡片图标行数收成 0 到 5。App 启动和设置页都走这个函数。
 //
 // 维护说明 · 易错
 //   断开本机目录时必须传入空列表清空对照表，否则演示页会继续请求本机图片地址。
 //   没有可显示图片的模组不要写入对照表。
 //   「仅预览图」时不要回退到 ModIcon，也不要把演示 SVG 当成预览图。
 //   填补模式若同时有 iconUrl 与 previewUrl，当前显示的是图标，不要判成预览图。
+//   组合卡片图标行数：0 表示不显示；缺键、null、空字符串都回到默认 3 行。不要把 null 交给 Number()，否则会得到 0。
 
 export type ModImageMode = 'icon' | 'preview-fill' | 'preview'
 
 /** RimWorld 标准 ModIcon.png 边长。卡片上的图标按这个正方形显示。 */
 export const MOD_ICON_STANDARD_SIZE = 64
-/** 组合卡片图标墙使用标准小图标 32×32，避免 36 枚 64 像素图标撑破卡片。 */
+/** 组合卡片图标墙使用标准小图标 32×32，避免 64 像素图标撑破卡片。 */
 export const MOD_ICON_COMBO_SIZE = 32
 /** RimWorld 标准 Preview.png 宽高。模组卡片按这个 16:9 比例排。 */
 export const MOD_PREVIEW_STANDARD_WIDTH = 640
@@ -67,6 +69,25 @@ export function modImageModeFromLabel(label: string): ModImageMode {
 export function parseModImageMode(raw: string | null): ModImageMode {
   if (raw === 'preview-fill' || raw === 'preview' || raw === 'icon') return raw
   return 'icon'
+}
+
+/** 组合卡片图标墙默认显示 3 行。 */
+export const DEFAULT_COMBO_ICON_ROWS = 3
+export const MIN_COMBO_ICON_ROWS = 0
+export const MAX_COMBO_ICON_ROWS = 5
+
+/**
+ * 读取组合卡片图标行数。
+ * 0 表示不显示；缺键、null、空字符串或超出 0 到 5 时回到默认 3 行。
+ */
+export function parseComboIconRows(raw: string | number | null | undefined): number {
+  // Number(null) 是 0，缺省值必须先拦住，否则会把「未设置」读成「不显示」。
+  if (raw === null || raw === undefined || raw === '') return DEFAULT_COMBO_ICON_ROWS
+  const value = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isInteger(value) || value < MIN_COMBO_ICON_ROWS || value > MAX_COMBO_ICON_ROWS) {
+    return DEFAULT_COMBO_ICON_ROWS
+  }
+  return value
 }
 
 /**

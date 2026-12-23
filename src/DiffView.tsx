@@ -68,7 +68,7 @@ function DiffSection({
   )
 }
 
-/** 切换预览/语音确认里共用的变更清单。 */
+/** 切换预览/语音确认里共用的变更清单。设置变化节默认展开，标题同时给出设置项数与涉及模组数。 */
 export function DiffView({
   diff,
   imageMode = 'icon',
@@ -81,7 +81,8 @@ export function DiffView({
   const baseId = useId()
   const [addedOpen, setAddedOpen] = useState(true)
   const [removedOpen, setRemovedOpen] = useState(true)
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  // 设置变化默认展开：切换预览要让用户直接看到改了哪些模组，不必先点开折叠节。
+  const [settingsOpen, setSettingsOpen] = useState(true)
   const [expandedMods, setExpandedMods] = useState<ReadonlySet<string>>(() => new Set())
 
   if (!diff.hasChanges) {
@@ -146,7 +147,7 @@ export function DiffView({
       {settingGroups.length > 0 && (
         <DiffSection
           id={`${baseId}-settings`}
-          title={copy.settingChanges(diff.settingChanges.length)}
+          title={copy.settingChanges(diff.settingChanges.length, settingGroups.length)}
           open={settingsOpen}
           onToggle={() => setSettingsOpen((open) => !open)}
         >
