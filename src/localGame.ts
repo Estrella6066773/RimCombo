@@ -15,6 +15,7 @@
 //
 // 维护说明 · 易错
 //   未传 language 时按简体中文报错。写回只替换 activeMods，不改其余字段。
+//   写回的 Package ID 必须是小写，否则游戏能加载模组，但 IsActive 会把已启用模组判成未启用。
 
 import { publishMetaFor, settingKey } from './data'
 import {
@@ -123,6 +124,7 @@ export function parseModsConfigXml(
 /**
  * 只替换 ModsConfig.xml 中的 <activeMods> 内容，保留版本、扩展包、语言等其余字段与缩进风格。
  * 写回前做基本结构校验，避免把无效 XML 写进游戏配置。
+ * Package ID 一律写成小写，与游戏自己保存的 ModsConfig.xml 一致。
  */
 export function patchActiveModsXml(
   originalXml: string,
@@ -136,10 +138,10 @@ export function patchActiveModsXml(
   const unique: string[] = []
   const seen = new Set<string>()
   for (const raw of packageIds) {
-    const packageId = raw.trim()
-    const key = packageId.toLowerCase()
-    if (!packageId || seen.has(key)) continue
-    seen.add(key)
+    // 游戏 ModsConfig.IsActive 只认小写 Package ID；这里与开发服务写回保持同一规则。
+    const packageId = raw.trim().toLowerCase()
+    if (!packageId || seen.has(packageId)) continue
+    seen.add(packageId)
     unique.push(packageId)
   }
 

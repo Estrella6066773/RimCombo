@@ -196,6 +196,11 @@ function nowLabel(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+/** 启动路径记录里的版本字段若是游戏版本号，界面不再展示。 */
+function isGameVersionLabel(version: string): boolean {
+  return /^\d+\.\d+/.test(version.trim())
+}
+
 /** 组合卡片用两行计数代替启用名称罗列：官方核心不计入 DLC，也不计入模组。 */
 function ComboEnabledCounts({
   enabledIds,
@@ -849,9 +854,8 @@ function AppShell({
           ? {
               ...combo,
               name: nextCopy.localCurrentCombo,
-              note: localGame?.version
-                ? nextCopy.gameVersionNote(localGame.version)
-                : nextCopy.readFromCurrentConfig,
+              // 游戏内配置卡片不再用备注栏重复游戏版本；版本只留在核心模组卡片上。
+              note: '',
             }
           : combo,
       ),
@@ -886,9 +890,7 @@ function AppShell({
                 ? {
                     ...combo,
                     name: nextCopy.localCurrentCombo,
-                    note: result.session.version
-                      ? nextCopy.gameVersionNote(result.session.version)
-                      : nextCopy.readFromCurrentConfig,
+                    note: '',
                   }
                 : combo,
             ),
@@ -1029,7 +1031,7 @@ function AppShell({
     const currentCombo: Combo = {
       id: 'local-current',
       name: copy.localCurrentCombo,
-      note: session.version ? copy.gameVersionNote(session.version) : copy.readFromCurrentConfig,
+      note: '',
       updatedAt: nowLabel(),
       config: normalizedBaseConfig,
     }
@@ -1059,8 +1061,8 @@ function AppShell({
     setFeedback({
       message:
         source === 'dev-server'
-          ? copy.loadedGameConfig(enabled.length, library.length, copy.versionSuffix(session.version))
-          : copy.loadedGameConfigShort(enabled.length, copy.versionSuffix(session.version)),
+          ? copy.loadedGameConfig(enabled.length, library.length)
+          : copy.loadedGameConfigShort(enabled.length),
       canUndo: false,
     })
   }
@@ -1237,7 +1239,8 @@ function AppShell({
       const newCombo: Combo = {
         id: `combo-${Date.now()}`,
         name,
-        note: copy.savedFromCurrent,
+        // 新建组合不写默认备注。卡片只在备注非空时显示这一行。
+        note: '',
         updatedAt: nowLabel(),
         config: cloneConfig(configToSave),
       }
@@ -2132,7 +2135,6 @@ function AppShell({
           scanning={scanning}
           scanInfo={scanInfo}
           localGameName={localGame?.rootName ?? null}
-          localGameVersion={localGame?.version ?? ''}
           localGameBusy={localGameBusy}
           localGameSupported={canUseLocalGame()}
           usabilityTestMode={usabilityTestMode}
@@ -4447,13 +4449,16 @@ function CheckToggle({
   )
 }
 
+/**
+ * 启动路径对话框：选择已发现的安装、手动填写路径，或连接本机配置目录。
+ * 已连接状态只显示目录名和 ModsConfig.xml，不附带游戏版本。
+ */
 function PathDialog({
   installs,
   currentId,
   scanning,
   scanInfo,
   localGameName,
-  localGameVersion,
   localGameBusy,
   localGameSupported,
   usabilityTestMode,
@@ -4470,7 +4475,6 @@ function PathDialog({
   scanning: boolean
   scanInfo: string
   localGameName: string | null
-  localGameVersion: string
   localGameBusy: boolean
   localGameSupported: boolean
   usabilityTestMode: boolean
@@ -4560,7 +4564,9 @@ function PathDialog({
                 <span className="path-option-main">
                   <span className="path-option-head">
                     <PlatformBadge platform={ins.platform} />
-                    <span className="muted small">{ins.version}</span>
+                    {ins.version && !isGameVersionLabel(ins.version) ? (
+                      <span className="muted small">{ins.version}</span>
+                    ) : null}
                     {ins.id === currentId && <span className="pill pill-ok">{copy.current}</span>}
                   </span>
                   <span className="install-path">{ins.path}</span>
@@ -4652,7 +4658,7 @@ function PathDialog({
           {localGameName ? (
             <p className="scan-info" role="status">
               {copy.connectedLocal}<strong>{localGameName}</strong>
-              {localGameVersion ? copy.gameVersionParen(localGameVersion) : ''} · 
+              {' · '}
               {MODS_CONFIG_FILE_NAME}
             </p>
           ) : localGameSupported ? (

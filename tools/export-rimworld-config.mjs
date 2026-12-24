@@ -933,17 +933,18 @@ function isOfficialGamePackageId(key) {
 }
 
 /**
- * 只调整官方核心与 DLC 彼此之间的相对顺序：按固定顺序回填它们原先占据的位置槽位。
+ * 去重、改成小写，并只调整官方核心与 DLC 彼此之间的相对顺序。
+ * 游戏用忽略大小写的方式加载模组，但 ModsConfig.IsActive 只认小写 Package ID；
+ * 写入 About.xml 里的大小写形式时，模组能装上，Odyssey 等条件却会判为未启用。
  * 普通模组保持在原位置不动，避免把官方顺序套用到模组上而打乱用户的模组加载顺序。
  */
 function normalizeActiveModOrder(packageIds) {
   const unique = []
   const seen = new Set()
   for (const raw of packageIds) {
-    const packageId = String(raw ?? '').trim()
-    const key = packageId.toLowerCase()
-    if (!packageId || seen.has(key)) continue
-    seen.add(key)
+    const packageId = String(raw ?? '').trim().toLowerCase()
+    if (!packageId || seen.has(packageId)) continue
+    seen.add(packageId)
     unique.push(packageId)
   }
   const officialSlots = []
@@ -967,7 +968,7 @@ function normalizeActiveModOrder(packageIds) {
   return next
 }
 
-/** 只替换 ModsConfig.xml 的 activeMods，保留版本、扩展包与其它字段。 */
+/** 只替换 ModsConfig.xml 的 activeMods，保留版本、扩展包与其它字段。Package ID 写成小写。 */
 function patchActiveModsXml(originalXml, packageIds) {
   if (!/<ModsConfigData[\s>]/i.test(originalXml)) {
     throw new Error('ModsConfig.xml 缺少 ModsConfigData 根节点，无法写回。')
@@ -1740,7 +1741,11 @@ export function buildLiveGameSnapshot(options = {}) {
   }
 }
 
-/** 把启用列表写回本机 ModsConfig.xml；只改 activeMods，并保证官方核心与 DLC 的相对顺序合法。 */
+/**
+ * 把启用列表写回本机 ModsConfig.xml。
+ * 只改 activeMods，Package ID 写成小写，并保证官方核心与 DLC 的相对顺序合法。
+ * 页面切换组合和启动游戏都走这条写回路径。
+ */
 export function writeLiveActiveMods(packageIds, options = {}) {
   if (!Array.isArray(packageIds)) throw new Error('启用列表写回需要数组 packageIds。')
   const opts = resolveLiveOptions(options)

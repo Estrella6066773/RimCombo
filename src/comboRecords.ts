@@ -9,6 +9,7 @@
 //   settingsByPackageId 的外层键是 Package ID，内层键是设置项 key，值是设置原文。
 //   local-current 只表示当前游戏配置，不写入组合库。
 //   组合里引用了当前未安装的 Package ID 时，记录仍保留，由页面补占位模组。
+//   旧库里的默认备注「由当前配置保存」读取时清空；复制组合留下的「复制自」备注继续保留。
 
 export const COMBO_STORE_FORMAT = 'rimcombo.combo-store'
 export const COMBO_STORE_FORMAT_VERSION = 1
@@ -85,6 +86,15 @@ function parseSettingsByPackageId(value: unknown): Record<string, Record<string,
   return out
 }
 
+/** 旧组合曾自动写入这句默认备注；它不区分组合，读取时丢掉。 */
+const DEFAULT_SAVED_COMBO_NOTES = new Set(['由当前配置保存', 'Saved from the current configuration'])
+
+/** 去掉没有区分作用的默认备注；用户自己写过的备注原样保留。 */
+export function normalizeSavedComboNote(note: string): string {
+  const trimmed = note.trim()
+  return DEFAULT_SAVED_COMBO_NOTES.has(trimmed) ? '' : note
+}
+
 /** 把未知 JSON 收成一条组合记录；字段不合法时返回 null。 */
 export function parseSavedComboRecord(value: unknown): SavedComboRecord | null {
   if (!isRecord(value)) return null
@@ -102,7 +112,7 @@ export function parseSavedComboRecord(value: unknown): SavedComboRecord | null {
   return {
     id: value.id,
     name: value.name,
-    note: value.note,
+    note: normalizeSavedComboNote(value.note),
     updatedAt: value.updatedAt,
     enabledPackageIds: value.enabledPackageIds.map((id) => id.trim()).filter(Boolean),
     settingsByPackageId,

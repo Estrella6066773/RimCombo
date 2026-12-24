@@ -1908,6 +1908,15 @@ button {
   min-height: 100%;
 }
 
+/* 右侧模组设置栏属于信息展示窗口：沿用全站信息类边框（浅色单色边框 + 暗色平涂面）。 */
+.panel.mod-settings-pane,
+.panel.mod-settings-pane-empty {
+  border: var(--info-box-border-w) solid var(--info-box-border);
+  border-radius: 0;
+  background: var(--info-box-face);
+  box-shadow: none;
+}
+
 /* 设置栏铺满右侧高度。设置项较少时，读取来源贴在栏底，不跟在最后一项后面悬空。 */
 .mod-settings-pane {
   display: flex;
@@ -2038,7 +2047,9 @@ button {
   align-items: stretch;
 }
 
-/* 大屏幕横向并排：组合区在左、Mod 区在右，避免两列全宽把模组卡片放得过大。 */
+/* 大屏幕横向并排：组合区在左、Mod 区在右，避免两列全宽把模组卡片放得过大。
+   宽屏下组合区只保留原来一半宽度；让出的宽度分给右侧模组区和设置栏。
+   组合区原先占整页 4/10，收成 2/10 后，工作台从 6/10 扩到 8/10。工作台内部仍按模组 2、设置 1 分配。 */
 @media (min-width: 1680px) {
   .mods-scroll {
     flex-direction: row;
@@ -2047,17 +2058,40 @@ button {
   }
 
   .mods-scroll > .combos-tab {
-    flex: 4 1 0;
+    flex: 2 1 0;
     min-width: 0;
     min-height: 0;
     height: 100%;
   }
 
   .mods-scroll > .mods-workbench {
-    flex: 6 1 0;
+    flex: 8 1 0;
     min-width: 0;
     min-height: 0;
     height: 100%;
+  }
+
+  /* 组合区变窄后，标题和搜索改成上下排列。标题保持整词一行，搜索框铺满组合区宽度。 */
+  .combos-tab .combo-saved-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .combos-tab .combo-saved-heading {
+    flex: 0 1 auto;
+    width: 100%;
+  }
+
+  .combos-tab .combo-saved-title {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .combos-tab .combo-search {
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
   }
 
   .combos-tab .combo-saved,

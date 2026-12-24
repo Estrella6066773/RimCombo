@@ -8,10 +8,12 @@
 //   找不到映射时，把当前 id 当作 Package ID 留下。
 //   转回界面时先铺当前模组库的默认设置，再覆盖组合里保存过、且当前仍声明的键。
 //   保存时只写入当前模组声明过、且可编辑的设置键。未声明键、只读键和占位模组上的旧键都不入库。
+//   转回界面时丢掉「由当前配置保存」这类默认备注；空备注不在卡片上显示。
 
 import { settingKey } from './data'
 import {
   LIVE_COMBO_ID,
+  normalizeSavedComboNote,
   type ComboLayoutNode,
   type SavedComboRecord,
 } from './comboRecords'
@@ -171,7 +173,7 @@ export function savedRecordToUiCombo(
     combo: {
       id: record.id,
       name: record.name,
-      note: record.note,
+      note: normalizeSavedComboNote(record.note),
       updatedAt: record.updatedAt,
       config,
     },

@@ -9,6 +9,7 @@
 //   产品名统一写作 RimCombo，不加空格，也不要改回旧称。
 //   语言选项本身保持「简体中文」「English」，避免切换后找不到原来的选项。
 //   插值函数的参数顺序要与调用处一致。
+//   游戏版本只留在模组卡片上；读取提示、组合备注和启动路径文案不再附带游戏版本。
 
 export type UiLanguage = '简体中文' | 'English'
 
@@ -196,7 +197,6 @@ const zh = {
   manualPathHint: '填写后会优先使用这条手动路径；清空则改用上方选中的自动扫描结果。',
   localModsConfig: (file: string) => `本机 ${file}（真实读取与写回）`,
   connectedLocal: '已连接本机目录：',
-  gameVersionParen: (version: string) => `（游戏版本 ${version}）`,
   fsAccessOk: '当前浏览器支持文件系统访问，可连接本机目录。',
   fsAccessMissing: '当前浏览器不支持文件系统访问（需要 Chromium / Edge），此功能不可用；演示模式不受影响。',
   reading: '读取中…',
@@ -257,8 +257,6 @@ const zh = {
   unknownVersion: '未知',
   enabledWithoutAbout: '该模组已启用，但没有读到 About.xml。',
   localCurrentCombo: '游戏内配置',
-  gameVersionNote: (version: string) => `游戏版本 ${version}`,
-  readFromCurrentConfig: '读取自游戏内配置',
   localDir: (name: string) => `本机目录：${name}`,
   readFromModsConfig: '从 ModsConfig.xml 读取',
   defaultGroupName: (n: number) => `组 ${n}`,
@@ -279,14 +277,13 @@ const zh = {
   openLocalModFolder: '打开本地模组文件夹',
   openLocalModFailed: (reason: string) => (reason ? `无法打开本地模组文件夹：${reason}` : '无法打开本地模组文件夹'),
   readLocalConfigFailed: '读取本机 RimWorld 配置失败，仍使用演示数据。',
-  loadedGameConfig: (enabled: number, library: number, version: string) =>
-    `已读取游戏配置：启用 ${enabled} 个模组，模组库 ${library} 个${version}`,
-  loadedGameConfigShort: (enabled: number, version: string) => `已读取游戏配置：启用 ${enabled} 个模组${version}`,
+  loadedGameConfig: (enabled: number, library: number) =>
+    `已读取游戏配置：启用 ${enabled} 个模组，模组库 ${library} 个`,
+  loadedGameConfigShort: (enabled: number) => `已读取游戏配置：启用 ${enabled} 个模组`,
   disconnectedDemo: (file: string) => `已断开本机目录并返回演示数据（不会改动磁盘上的 ${file}）`,
   wroteLocalFile: (file: string) => `，并写入本机 ${file}`,
   overwroteCombo: (name: string, writeNote: string) => `已覆盖组合「${name}」${writeNote}`,
   savedCombo: (name: string, writeNote: string) => `已保存组合「${name}」${writeNote}`,
-  savedFromCurrent: '由当前配置保存',
   switchedCombo: (name: string, file?: string) =>
     file ? `已切换到「${name}」，并写入本机 ${file}` : `已切换到「${name}」`,
   undoSwitch: (file?: string) =>
@@ -494,7 +491,6 @@ const zh = {
   translationSourceDetail: (name: string, folder: string, files: string) =>
     `译文来源：${name}（文件夹 ${folder}）· ${files}`,
   manualPendingScan: '手动设置（待扫描确认）',
-  versionSuffix: (version: string) => (version ? `（${version}）` : ''),
   defaultComboName: (n: number) => `组合-${n}`,
   feedbackJoin: '；',
   filesJoiner: '、',
@@ -721,7 +717,6 @@ const en: typeof zh = {
   manualPathHint: 'A filled manual path is used first. Clear it to use the selected scan result above.',
   localModsConfig: (file) => `Local ${file} (read and write)`,
   connectedLocal: 'Connected local folder: ',
-  gameVersionParen: (version) => ` (game version ${version})`,
   fsAccessOk: 'This browser can access local folders.',
   fsAccessMissing: 'This browser cannot access local folders (Chromium / Edge required). Demo mode still works.',
   reading: 'Reading…',
@@ -784,8 +779,6 @@ const en: typeof zh = {
   unknownVersion: 'Unknown',
   enabledWithoutAbout: 'This mod is enabled, but About.xml was not found.',
   localCurrentCombo: 'In-game configuration',
-  gameVersionNote: (version) => `Game version ${version}`,
-  readFromCurrentConfig: 'Read from the in-game configuration',
   localDir: (name) => `Local folder: ${name}`,
   readFromModsConfig: 'Read from ModsConfig.xml',
   defaultGroupName: (n) => `Group ${n}`,
@@ -807,14 +800,13 @@ const en: typeof zh = {
   openLocalModFolder: 'Open local mod folder',
   openLocalModFailed: (reason) => (reason ? `Could not open the local mod folder: ${reason}` : 'Could not open the local mod folder'),
   readLocalConfigFailed: 'Failed to read the local RimWorld configuration. Demo data is still in use.',
-  loadedGameConfig: (enabled, library, version) =>
-    `Game configuration loaded: ${enabled} mods enabled, ${library} in the library${version}`,
-  loadedGameConfigShort: (enabled, version) => `Game configuration loaded: ${enabled} mods enabled${version}`,
+  loadedGameConfig: (enabled, library) =>
+    `Game configuration loaded: ${enabled} mods enabled, ${library} in the library`,
+  loadedGameConfigShort: (enabled) => `Game configuration loaded: ${enabled} mods enabled`,
   disconnectedDemo: (file) => `Disconnected the local folder and returned to demo data (${file} on disk was not changed)`,
   wroteLocalFile: (file) => `, and wrote local ${file}`,
   overwroteCombo: (name, writeNote) => `Overwrote combination “${name}”${writeNote}`,
   savedCombo: (name, writeNote) => `Saved combination “${name}”${writeNote}`,
-  savedFromCurrent: 'Saved from the current configuration',
   switchedCombo: (name, file) => (file ? `Switched to “${name}” and wrote local ${file}` : `Switched to “${name}”`),
   undoSwitch: (file) =>
     file ? `Undid the switch, restored the previous configuration, and wrote local ${file}` : 'Undid the switch and restored the previous configuration',
@@ -1017,7 +1009,6 @@ const en: typeof zh = {
   deletePlatformPath: (platform, path) => `Delete ${platform} path ${path}`,
   translationSourceDetail: (name, folder, files) => `Translation source: ${name} (folder ${folder}) · ${files}`,
   manualPendingScan: 'Manual (waiting for scan)',
-  versionSuffix: (version) => (version ? ` (${version})` : ''),
   defaultComboName: (n) => `Combination-${n}`,
   feedbackJoin: '; ',
   filesJoiner: ', ',

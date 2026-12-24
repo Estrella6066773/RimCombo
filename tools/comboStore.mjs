@@ -11,6 +11,7 @@
 //   不读取旧的 %LOCALAPPDATA%\RimCombo\combo-store.v1.json。
 //   写入先落临时文件再替换，避免写到一半留下坏文件。
 //   local-current 不能入库。缺字段或重复 id 的写入请求直接拒绝。
+//   旧记录里的默认备注「由当前配置保存」读取时清空。
 
 import path from 'node:path'
 import { findDefaultConfigDir } from './export-rimworld-config.mjs'
@@ -94,6 +95,15 @@ function parseSettingsByPackageId(value) {
   return out
 }
 
+/** 旧组合曾自动写入这句默认备注；它不区分组合，读取时丢掉。 */
+const DEFAULT_SAVED_COMBO_NOTES = new Set(['由当前配置保存', 'Saved from the current configuration'])
+
+/** 去掉没有区分作用的默认备注；用户自己写过的备注原样保留。 */
+function normalizeSavedComboNote(note) {
+  const trimmed = String(note ?? '').trim()
+  return DEFAULT_SAVED_COMBO_NOTES.has(trimmed) ? '' : note
+}
+
 /** 校验一条组合记录；不合法时返回 null。 */
 export function parseSavedComboRecord(value) {
   if (!isRecord(value)) return null
@@ -111,7 +121,7 @@ export function parseSavedComboRecord(value) {
   return {
     id: value.id,
     name: value.name,
-    note: value.note,
+    note: normalizeSavedComboNote(value.note),
     updatedAt: value.updatedAt,
     enabledPackageIds: value.enabledPackageIds.map((id) => id.trim()).filter(Boolean),
     settingsByPackageId,
