@@ -1261,10 +1261,17 @@ export function launchLiveGame(options = {}) {
 /**
  * 解析模组设置 XML，并为每个节点记录在原文本中的偏移。
  * 写回设置时按节点偏移只替换叶子节点的文本，不再用正则跨标签匹配。
- * 结构不合法（标签不匹配 / 未闭合）时直接抛错，调用方应跳过该文件而不是猜测修补。
+ *
+ * 维护说明 · 联动
+ *   settingsByPackageFromFiles 用本函数读出可展示的设置。
+ *   patchSettingsXml 用同一棵树按偏移替换叶子文本。
+ *
+ * 维护说明 · 易错
+ *   结束标签对不上时，按当前位置收起节点并记入 issues，不整份丢弃，也不改磁盘文件。
+ *   未闭合标签在文件末尾收起。缺少 `>` 的标签仍然抛错。
  */
 function parseSettingsTree(xml) {
-  const root = { name: '#root', text: '', children: [] }
+  const root = { name: '#root', text: '', children: [], issues: [] }
   const stack = [root]
   const n = xml.length
   let i = xml.charCodeAt(0) === 0xfeff ? 1 : 0
@@ -1301,7 +1308,27 @@ function parseSettingsTree(xml) {
       const closingName = raw.slice(1).trim().split(/\s+/)[0] || ''
       const open = stack[stack.length - 1]
       if (open.name !== closingName) {
-        throw new Error(`设置 XML 标签不匹配：<${open.name}> 与 </${closingName}>`)
+        // 游戏有时把两个缓存键的开标签和结束标签写串。收起当前节点，让后面的设置仍可读。
+        const ancestorIndex = stack.findIndex((node) => node.name === closingName)
+        if (ancestorIndex > 0) {
+          root.issues.push(
+            `结束标签 </${closingName}> 跨过了未闭合的 <${open.name}>，已把中间节点收起。`,
+          )
+          while (stack.length - 1 >= ancestorIndex) {
+            const node = stack.pop()
+            node.closeStart = lt
+            node.end = gt + 1
+          }
+        } else if (stack.length > 1) {
+          root.issues.push(
+            `结束标签 </${closingName}> 与打开标签 <${open.name}> 不一致，已按当前位置收起该节点。`,
+          )
+          stack.pop()
+          open.closeStart = lt
+          open.end = gt + 1
+        }
+        i = gt + 1
+        continue
       }
       stack.pop()
       open.closeStart = lt
@@ -1330,8 +1357,11 @@ function parseSettingsTree(xml) {
     }
     i = gt + 1
   }
-  if (stack.length > 1) {
-    throw new Error(`设置 XML 存在未闭合标签：<${stack[stack.length - 1].name}>`)
+  while (stack.length > 1) {
+    const node = stack.pop()
+    node.closeStart = n
+    node.end = n
+    root.issues.push(`标签 <${node.name}> 没有结束，已在文件末尾收起。`)
   }
   return root
 }
@@ -1359,14 +1389,28 @@ function inferSettingKind(raw) {
 
 // 运行时缓存与加载进度类字段由游戏自己维护，界面上只展示，不写回。
 const READ_ONLY_MOD_SETTING_KEYS = ['resizedTextureCache', 'loadedTypesByFullNameSinceLastSession']
+// Faster Game Loading 把跨会话缓存写进设置档。这些键不是玩家能改的设置，读取时整段丢掉。
+const SESSION_CACHE_SETTING_KEYS = [
+  'resizedTextureCache',
+  'loadedTypesByFullNameSinceLastSession',
+  'typeCacheAssemblyFingerprint',
+  'modsInLastSession',
+  'historicalBakeSpeeds',
+]
 
 function isReadOnlyModSettingKey(key) {
   return key.split('.').some((segment) => READ_ONLY_MOD_SETTING_KEYS.includes(segment))
 }
 
+function isSessionCacheSettingKey(key) {
+  return key.split('.').some((segment) => SESSION_CACHE_SETTING_KEYS.includes(segment))
+}
+
 function flattenSettingsNodes(node, prefix, out) {
   for (const child of node.children) {
     const key = prefix ? `${prefix}.${child.name}` : child.name
+    // 会话缓存整段跳过，避免 keys/values 子节点再被展平成设置项。
+    if (isSessionCacheSettingKey(key)) continue
     if (child.children.length === 0) {
       const raw = child.text.trim()
       const kind = inferSettingKind(raw)
@@ -1397,15 +1441,26 @@ function flattenSettingsNodes(node, prefix, out) {
   }
 }
 
-function settingsByPackageFromFiles(files) {
+function settingsByPackageFromFiles(files, warnings = []) {
   const byPackage = new Map()
   for (const file of files) {
     const packageId = file.owner?.packageId
     if (!packageId) continue
     const settings = []
+    let tree
     try {
-      flattenSettingsNodes(settingsRootNode(parseSettingsTree(file.content)), '', settings)
-    } catch {
+      tree = parseSettingsTree(file.content)
+    } catch (err) {
+      warnings.push(`设置文件无法读取，已跳过：${file.relativePath}（${err.message}）`)
+      continue
+    }
+    for (const issue of tree.issues) {
+      warnings.push(`${file.relativePath}：${issue}`)
+    }
+    try {
+      flattenSettingsNodes(settingsRootNode(tree), '', settings)
+    } catch (err) {
+      warnings.push(`设置文件无法展开，已跳过：${file.relativePath}（${err.message}）`)
       continue
     }
     const key = packageId.toLowerCase()
@@ -1457,7 +1512,7 @@ function patchSettingsXml(xml, changes, settingDefs = []) {
   const edits = []
   for (const change of changes) {
     if (!change || typeof change.key !== 'string') continue
-    if (isReadOnlyModSettingKey(change.key)) continue
+    if (isReadOnlyModSettingKey(change.key) || isSessionCacheSettingKey(change.key)) continue
     const segments = change.key.split('.')
     if (segments.length === 0 || segments.some((segment) => !segment)) continue
     let parent = root
@@ -1586,7 +1641,8 @@ export function buildLiveGameSnapshot(options = {}) {
   })
   const gameMajorVersion = (pkg.game.version.match(/^(\d+\.\d+)/) ?? [])[1] ?? ''
   const activeKeys = new Set(pkg.game.activeMods.map((id) => id.toLowerCase()))
-  const settingsByPackage = settingsByPackageFromFiles(pkg.settings.files)
+  const settingsWarnings = []
+  const settingsByPackage = settingsByPackageFromFiles(pkg.settings.files, settingsWarnings)
   const language = opts.language || '简体中文'
 
   // 设置文案解析需要全部已安装模组的元数据（含翻译模组）与本地模组文件夹。
@@ -1677,7 +1733,10 @@ export function buildLiveGameSnapshot(options = {}) {
       unresolvedMods: pkg.counts.unresolvedMods,
       installedMods: mods.length,
     },
-    warnings: pkg.warnings.filter((text) => !text.includes('设置文件无法归属')),
+    warnings: [
+      ...pkg.warnings.filter((text) => !text.includes('设置文件无法归属')),
+      ...settingsWarnings,
+    ],
   }
 }
 

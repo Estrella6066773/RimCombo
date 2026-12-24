@@ -105,6 +105,7 @@ export function VoicePanel({
   mods,
   dirty,
   writeTarget,
+  writesSettings = false,
   imageMode = 'icon',
   closing = false,
   onClose,
@@ -117,6 +118,8 @@ export function VoicePanel({
   dirty: boolean
   /** 已连接本机目录时显示：保存 / 切换会写回该文件。 */
   writeTarget?: string
+  /** 开发服务会把改过的模组设置写回设置文件；文件夹选择模式只写启用列表。 */
+  writesSettings?: boolean
   imageMode?: ModImageMode
   closing?: boolean
   onClose: () => void
@@ -418,7 +421,7 @@ export function VoicePanel({
               countModifiedSettings(currentConfig, mods),
             )}
           </p>
-          {writeTarget && <p className="muted small">{copy.saveWritesLocal(writeTarget)}</p>}
+          {writeTarget && <p className="muted small">{copy.saveWritesLocal(writeTarget, writesSettings)}</p>}
           <div className="modal-actions">
             <button type="button" className="btn btn-primary" onClick={() => onConfirm(command)}>
               {copy.confirmSave}

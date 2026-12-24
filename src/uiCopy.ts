@@ -47,10 +47,16 @@ const zh = {
   navSettings: '设置',
   navDeveloper: '开发者',
   navModManage: '模组管理',
-  expandSavedCombos: '展开已保存的组合',
-  collapseSavedCombos: '折叠已保存的组合',
-  expandModsList: '展开模组列表',
-  collapseModsList: '折叠模组列表',
+  searchMods: '搜索模组',
+  searchModsPlaceholder: '按名称、作者或包名搜索',
+  modsSearchSummary: (matched: number) => `匹配 ${matched} 个模组`,
+  noSearchMatch: '没有匹配的模组。',
+  searchCombos: '搜索组合',
+  searchCombosPlaceholder: '按名称或备注搜索',
+  comboSearchSummary: (matched: number) => `匹配 ${matched} 套`,
+  noComboSearchMatch: '没有匹配的组合。',
+  modSettingsPane: '模组设置',
+  pickModSettings: '点选模组卡片上的「设置」，在这里修改该模组的设置。',
   unsavedCount: (n: number) => `${n} 未保存`,
   currentCombo: '当前组合',
   customConfig: '自定义配置',
@@ -84,7 +90,7 @@ const zh = {
   remainingMods: (n: number) => `其余 ${n} 个模组`,
   voiceHint: '也可以点「语音切换」后说：切到某套组合。系统会先预览变化，再让你确认。',
   savedCombos: '组合',
-  comboCountHint: (n: number) => `共 ${n} 套 · 组合即一套 mod 组合包（启用 + 顺序 + 设置）`,
+  comboCountHint: (n: number) => `共 ${n} 套 · mod 组合包（启用项 + 排序 + 设置项）`,
   noSavedCombos: '还没有保存的组合。可以在上方点击「保存当前组合」新建一套。',
   unsavedTempNote: '当前编辑尚未保存为组合。',
   inUse: '启用中',
@@ -331,8 +337,10 @@ const zh = {
   noneEnabledShort: '（未启用任何模组）',
   modifiedSettings: '已修改的设置：',
   noneShort: '无',
-  saveWritesLocal: (file: string) =>
-    `已连接本机目录：保存时会把启用列表与加载顺序写入本机 ${file}；模组设置仅保存在本应用组合中。`,
+  saveWritesLocal: (file: string, writesSettings = false) =>
+    writesSettings
+      ? `已连接本机目录：保存时会把启用列表与加载顺序写入本机 ${file}，并把改过的模组设置写回对应的设置文件。`
+      : `已连接本机目录：保存时只会把启用列表与加载顺序写入本机 ${file}。模组设置只保存在本应用的组合里。`,
   overwriteExisting: '覆盖已有组合',
   saveAsCombo: '保存为组合',
   needComboName: '请填写组合名称。',
@@ -345,8 +353,10 @@ const zh = {
   confirmOverwrite: '确认覆盖',
   switchToNamed: (name: string) => `切换到「${name}」`,
   switchConfirmHint: '确认后立即生效；生效后可用「撤销」回到切换前的配置。',
-  switchWritesLocal: (file: string) =>
-    `已连接本机目录：确认后会把启用列表与加载顺序写入本机 ${file}；模组设置仅保存在本应用组合中。`,
+  switchWritesLocal: (file: string, writesSettings = false) =>
+    writesSettings
+      ? `已连接本机目录：确认后会把启用列表与加载顺序写入本机 ${file}，并把改过的模组设置写回对应的设置文件。`
+      : `已连接本机目录：确认后只会把启用列表与加载顺序写入本机 ${file}。模组设置只保存在本应用的组合里。`,
   confirmSwitch: '确认切换',
   unsavedChangesTitle: '当前有未保存的改动',
   switchWillOverwrite: '切换后，当前未保存的启用项、顺序或设置改动会被覆盖。',
@@ -562,10 +572,16 @@ const en: typeof zh = {
   navSettings: 'Settings',
   navDeveloper: 'Developer',
   navModManage: 'Mod manager',
-  expandSavedCombos: 'Expand saved combinations',
-  collapseSavedCombos: 'Collapse saved combinations',
-  expandModsList: 'Expand mod list',
-  collapseModsList: 'Collapse mod list',
+  searchMods: 'Search mods',
+  searchModsPlaceholder: 'Search by name, author, or package ID',
+  modsSearchSummary: (matched: number) => `${matched} matching mods`,
+  noSearchMatch: 'No matching mods.',
+  searchCombos: 'Search combinations',
+  searchCombosPlaceholder: 'Search by name or note',
+  comboSearchSummary: (matched: number) => `${matched} matching`,
+  noComboSearchMatch: 'No matching combinations.',
+  modSettingsPane: 'Mod settings',
+  pickModSettings: 'Choose Settings on a mod card to edit that mod here.',
   unsavedCount: (n) => `${n} unsaved`,
   currentCombo: 'Current combination',
   customConfig: 'Custom configuration',
@@ -599,7 +615,7 @@ const en: typeof zh = {
   remainingMods: (n) => `${n} more mods`,
   voiceHint: 'You can also use Voice switch and say a combination name. The app previews the change and asks you to confirm.',
   savedCombos: 'Combinations',
-  comboCountHint: (n) => `${n} saved · a combination is one mod pack (enabled mods + order + settings)`,
+  comboCountHint: (n) => `${n} saved · mod pack (enabled items + order + settings)`,
   noSavedCombos: 'No saved combinations yet. Use “Save current combination” above to create one.',
   unsavedTempNote: 'Current edits have not been saved to a combination yet.',
   inUse: 'Enabled',
@@ -846,8 +862,10 @@ const en: typeof zh = {
   noneEnabledShort: '(no mods enabled)',
   modifiedSettings: 'Changed settings: ',
   noneShort: 'none',
-  saveWritesLocal: (file) =>
-    `Local folder connected: saving writes the enabled list and load order to ${file}. Mod settings stay in this app’s combinations.`,
+  saveWritesLocal: (file, writesSettings = false) =>
+    writesSettings
+      ? `Local folder connected: saving writes the enabled list and load order to ${file}, and writes changed mod settings back to their settings files.`
+      : `Local folder connected: saving writes only the enabled list and load order to ${file}. Mod settings stay in this app’s combinations.`,
   overwriteExisting: 'Overwrite existing combination',
   saveAsCombo: 'Save as combination',
   needComboName: 'Enter a combination name.',
@@ -860,8 +878,10 @@ const en: typeof zh = {
   confirmOverwrite: 'Confirm overwrite',
   switchToNamed: (name) => `Switch to “${name}”`,
   switchConfirmHint: 'The change takes effect after confirmation. Undo restores the previous configuration.',
-  switchWritesLocal: (file) =>
-    `Local folder connected: confirming writes the enabled list and load order to ${file}. Mod settings stay in this app’s combinations.`,
+  switchWritesLocal: (file, writesSettings = false) =>
+    writesSettings
+      ? `Local folder connected: confirming writes the enabled list and load order to ${file}, and writes changed mod settings back to their settings files.`
+      : `Local folder connected: confirming writes only the enabled list and load order to ${file}. Mod settings stay in this app’s combinations.`,
   confirmSwitch: 'Confirm switch',
   unsavedChangesTitle: 'There are unsaved changes',
   switchWillOverwrite: 'Switching will discard the current unsaved enabled mods, order, or settings.',

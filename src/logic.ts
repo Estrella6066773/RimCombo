@@ -23,7 +23,10 @@ export function configEquals(a: ConfigState, b: ConfigState): boolean {
   return true
 }
 
-/** 计算从 from 配置切换到 to 配置会发生哪些变化。 */
+/**
+ * 计算从 from 配置切换到 to 配置会发生哪些变化。
+ * 设置明细只收录 mods 里声明过的键；调用方用它画预览，不把未声明键当成用户设置。
+ */
 export function computeDiff(from: ConfigState, to: ConfigState, mods: ModInfo[]): ConfigDiff {
   const byId = Object.fromEntries(mods.map((m) => [m.id, m]))
   const fromSet = new Set(from.enabled)
@@ -52,13 +55,15 @@ export function computeDiff(from: ConfigState, to: ConfigState, mods: ModInfo[])
     const [modId, settingName] = key.split(':')
     const mod = byId[modId]
     const def = mod?.settings.find((s) => s.key === settingName)
+    // 只比较当前模组声明过的设置。没有定义的键是旧组合残留或内部缓存，不进明细。
+    if (!def) continue
     settingChanges.push({
       settingKey: key,
       modId,
       modName: mod?.name ?? modId,
-      label: def?.label ?? settingName,
-      from: before ?? def?.defaultValue ?? '—',
-      to: after ?? def?.defaultValue ?? '—',
+      label: def.label,
+      from: before ?? def.defaultValue ?? '—',
+      to: after ?? def.defaultValue ?? '—',
     })
   }
 

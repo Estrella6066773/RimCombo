@@ -9,6 +9,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -399,7 +400,7 @@ function AppShell({
   initialWorkshopDrafts: Record<string, WorkshopDraft>
 }) {
   const [page, setPage] = useState<Page>('mods')
-  const [savedCombosCollapsed, setSavedCombosCollapsed] = useState(false)
+  const settingsPaneRef = useRef<HTMLElement | null>(null)
   const [installs, setInstalls] = useState<Install[]>(INITIAL_INSTALLS)
   const [currentInstallId, setCurrentInstallId] = useState('install-steam')
   const [config, setConfig] = useState<ConfigState>(() => initialConfigs()['install-steam'])
@@ -432,7 +433,6 @@ function AppShell({
   const [scanning, setScanning] = useState(false)
   const [scanInfo, setScanInfo] = useState('')
   const [refreshingMods, setRefreshingMods] = useState(false)
-  const [quickMenuOpen, setQuickMenuOpen] = useState(false)
   /** 保留已读取的本地模组原始文件，用于之后单独导入翻译模组时重新匹配译文。 */
   const [rawLocalFolders, setRawLocalFolders] = useState<RawModFolder[]>([])
   const copy = uiCopy(uiLanguage)
@@ -534,14 +534,14 @@ function AppShell({
   /** 本机模式下把已保存组合写入组合库；当前游戏配置那一条不入库。 */
   useEffect(() => {
     if (!localGame || !localCombosHydrated) return
-    const records = uiCombosToSavedRecords(combos, localGame)
+    const records = uiCombosToSavedRecords(combos, localGame, mods)
     void saveSavedComboRecords(localGame, records, uiLanguage).catch((err: unknown) => {
       setFeedback({
         message: copy.comboStoreSaveFailed((err as Error)?.message ?? copy.unknownError),
         canUndo: false,
       })
     })
-  }, [combos, localGame, localCombosHydrated, uiLanguage, copy])
+  }, [combos, localGame, localCombosHydrated, uiLanguage, copy, mods])
 
   const install = installs.find((i) => i.id === currentInstallId) ?? installs[0]
   const currentConfig = config
@@ -600,8 +600,6 @@ function AppShell({
     return () => window.clearTimeout(timer)
   }, [pageClosing, page])
 
-  const quickMenuPresence = usePresence(quickMenuOpen, MOTION.dur3)
-  const dockDirtyPresence = usePresence(dirty, MOTION.dur4)
   const feedbackPresence = usePresenceValue<Feedback>(feedback, MOTION.dur4)
   const voicePresence = usePresence(voiceOpen, MOTION.dur6)
   const modalPresence = usePresenceValue<Exclude<ModalState, null>>(modal, MOTION.dur5)
@@ -1795,7 +1793,6 @@ function AppShell({
   function useGuiInstead() {
     setVoiceOpen(false)
     setPage('mods')
-    setSavedCombosCollapsed(false)
     setFeedback({ message: copy.voiceClosed, canUndo: false })
   }
 
@@ -1822,151 +1819,6 @@ function AppShell({
 
   return (
     <div className="app" onPointerDown={handleButtonRipple}>
-      {/* 启动托板钉在视口左下角，跟随屏幕，不另占一块底部分区。设置和模组管理另放到右下角。 */}
-      <div className="sidebar-dock">
-        <div className="launch-dock">
-          <div className="dock-current">
-            <span className="dock-label">{copy.currentCombo}</span>
-            <span className="dock-combo">{activeCombo ? (activeCombo.id === 'local-current' ? copy.localCurrentCombo : activeCombo.name) : copy.customConfig}</span>
-            {dockDirtyPresence.mounted && (
-              <span className={`dock-dirty${dockDirtyPresence.closing ? ' is-closing' : ''}`}>
-                {copy.unsaved}
-              </span>
-            )}
-          </div>
-          <button type="button" className="dock-launch-btn" onClick={handleLaunch}>
-            {copy.launchGame}
-          </button>
-          <div className="dock-actions">
-            <div className="dock-menu-wrap">
-              <button
-                type="button"
-                className="dock-small-btn"
-                aria-haspopup="menu"
-                aria-expanded={quickMenuOpen}
-                onClick={() => setQuickMenuOpen((v) => !v)}
-              >
-                {copy.switchCombo} {quickMenuOpen ? '▴' : '▾'}
-              </button>
-              {quickMenuPresence.mounted && (
-                <div
-                  className={`quick-menu${quickMenuPresence.closing ? ' is-closing' : ''}`}
-                  role="menu"
-                  aria-label={copy.quickSwitchCombo}
-                >
-                  {combos
-                    .filter((c) => c.id !== 'local-current' || activeComboId === 'local-current')
-                    .map((c) => {
-                    const isActive = c.id === activeComboId
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        role="menuitem"
-                        className={`quick-menu-item ${isActive ? 'is-active' : ''}`}
-                        onClick={() => {
-                          setQuickMenuOpen(false)
-                          if (isActive && !dirty) return
-                          startSwitchFromGui(c)
-                        }}
-                      >
-                        <span className="quick-menu-name">
-                          {c.id === 'local-current' ? copy.localCurrentCombo : c.name}
-                          {isActive && <span className="quick-menu-tag">{copy.current}</span>}
-                        </span>
-                        <span className="quick-menu-sub">{copy.modCountShort(c.config.enabled.length)}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              className="dock-small-btn dock-voice-btn"
-              onClick={() => setVoiceOpen(true)}
-            >
-              🎙 {copy.voiceSwitch}
-            </button>
-          </div>
-        </div>
-        {/* 接入本机后，启动托板只保留启动与切换。读取进度改到顶栏状态区。 */}
-        {!localGame && !localGameBusy && (
-          <div className="sidebar-foot">
-            <div className="sidebar-foot-info">
-              <div className="small">{copy.demoData}</div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* 设置和模组管理从启动托板拆出，单独钉在右下角。再点一次当前页图标会回到模组页。 */}
-      <div className="corner-dock">
-        {/* 两个图标按钮没有可见文字。外层 span 用 data-tip 显示按钮名称；浮层不能挂在 button 上，因为 button 设了 overflow: hidden。 */}
-        <div className="sidebar-foot-actions">
-          {developerMode && (
-            <span
-              className="sidebar-icon-tip"
-              data-tip={
-                dirtyPackageIds.size > 0
-                  ? `${copy.navModManage} · ${copy.unsavedCount(dirtyPackageIds.size)}`
-                  : copy.navModManage
-              }
-            >
-              <button
-                type="button"
-                className={`icon-btn sidebar-settings-btn${page === 'dev' ? ' is-current' : ''}`}
-                aria-label={
-                  dirtyPackageIds.size > 0
-                    ? `${copy.navModManage} · ${copy.unsavedCount(dirtyPackageIds.size)}`
-                    : copy.navModManage
-                }
-                aria-current={page === 'dev' ? 'page' : undefined}
-                onClick={() => setPage(page === 'dev' ? 'mods' : 'dev')}
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  width="16"
-                  height="16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
-                </svg>
-              </button>
-            </span>
-          )}
-          <span className="sidebar-icon-tip" data-tip={copy.navSettings}>
-            <button
-              type="button"
-              className={`icon-btn sidebar-settings-btn${page === 'settings' ? ' is-current' : ''}`}
-              aria-label={copy.navSettings}
-              aria-current={page === 'settings' ? 'page' : undefined}
-              onClick={() => setPage(page === 'settings' ? 'mods' : 'settings')}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="16"
-                height="16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="3.2" />
-                <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.55 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.65 8.86a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.5a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15.14 4.65a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.5 9c.23.6.8 1.01 1.47 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z" />
-              </svg>
-            </button>
-          </span>
-        </div>
-      </div>
-
       <div className={`main${shownPage === 'mods' ? ' main-mods' : ''}`}>
         <header className="topbar">
           {/* 软件标题取代已废弃的页面标题。点标题回到模组页，设置页和模组管理页也能从这里返回。 */}
@@ -1983,50 +1835,122 @@ function AppShell({
               <div className="brand-sub">{productSubtitle(uiLanguage)}</div>
             </div>
           </button>
-          <div className="topbar-status">
-            <span className="pill pill-plain">{copy.currentComboPill(activeCombo ? (activeCombo.id === 'local-current' ? copy.localCurrentCombo : activeCombo.name) : copy.customConfig)}</span>
-            <span className={`pill ${dirty ? 'pill-warn' : 'pill-ok'}`}>
-              {dirty ? copy.unsavedChanges : copy.saved}
-            </span>
-            {/* 后台进度只在顶栏显示，避免按钮、托板和页面再写一遍。 */}
+          {/* 提示条放在标题和右侧操作之间的空位里，并在这块空位中居中。 */}
+          <div className="topbar-center">
+            {feedbackPresence.mounted && shownFeedback && (
+              <div
+                className={`banner${feedbackPresence.closing ? ' is-closing' : ''}`}
+                role="status"
+                key={shownFeedback.message}
+              >
+                <span>{shownFeedback.message}</span>
+                <div className="banner-actions">
+                  {shownFeedback.canUndo && undo && (
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      onClick={() => {
+                        void handleUndo()
+                      }}
+                    >
+                      {copy.undo}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-dark"
+                    aria-label={copy.closeNotice}
+                    onClick={() => setFeedback(null)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          {/* 启动、语音、客户端设置和模组管理放在顶栏右侧。当前组合由组合卡片标出，这里不再重复。 */}
+          <div className="topbar-actions">
+            {/* 后台进度只在顶栏显示，避免按钮和页面再写一遍。 */}
             {backgroundStatus && (
               <span className="pill pill-plain" role="status">
                 {backgroundStatus}
               </span>
             )}
-          </div>
-        </header>
-
-        {feedbackPresence.mounted && shownFeedback && (
-          <div
-            className={`banner${feedbackPresence.closing ? ' is-closing' : ''}`}
-            role="status"
-            key={shownFeedback.message}
-          >
-            <span>{shownFeedback.message}</span>
-            <div className="banner-actions">
-              {shownFeedback.canUndo && undo && (
+            <button
+              type="button"
+              className="btn btn-voice"
+              onClick={() => setVoiceOpen(true)}
+            >
+              🎙 {copy.voiceSwitch}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={handleLaunch}>
+              {copy.launchGame}
+            </button>
+            {/* 图标按钮没有可见文字。外层 span 用 data-tip 显示按钮名称；浮层不能挂在 button 上，因为 button 设了 overflow: hidden。 */}
+            <div className="topbar-icon-actions">
+              {developerMode && (
+                <span
+                  className="sidebar-icon-tip"
+                  data-tip={
+                    dirtyPackageIds.size > 0
+                      ? `${copy.navModManage} · ${copy.unsavedCount(dirtyPackageIds.size)}`
+                      : copy.navModManage
+                  }
+                >
+                  <button
+                    type="button"
+                    className={`icon-btn sidebar-settings-btn${page === 'dev' ? ' is-current' : ''}`}
+                    aria-label={
+                      dirtyPackageIds.size > 0
+                        ? `${copy.navModManage} · ${copy.unsavedCount(dirtyPackageIds.size)}`
+                        : copy.navModManage
+                    }
+                    aria-current={page === 'dev' ? 'page' : undefined}
+                    onClick={() => setPage(page === 'dev' ? 'mods' : 'dev')}
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="16"
+                      height="16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                    </svg>
+                  </button>
+                </span>
+              )}
+              <span className="sidebar-icon-tip" data-tip={copy.clientSettings}>
                 <button
                   type="button"
-                  className="btn btn-small"
-                  onClick={() => {
-                    void handleUndo()
-                  }}
+                  className={`icon-btn sidebar-settings-btn${page === 'settings' ? ' is-current' : ''}`}
+                  aria-label={copy.clientSettings}
+                  aria-current={page === 'settings' ? 'page' : undefined}
+                  onClick={() => setPage(page === 'settings' ? 'mods' : 'settings')}
                 >
-                  {copy.undo}
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="16"
+                    height="16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="12" r="3.2" />
+                    <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.55 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.65 8.86a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.5a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15.14 4.65a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.5 9c.23.6.8 1.01 1.47 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z" />
+                  </svg>
                 </button>
-              )}
-              <button
-                type="button"
-                className="icon-btn icon-btn-dark"
-                aria-label={copy.closeNotice}
-                onClick={() => setFeedback(null)}
-              >
-                ✕
-              </button>
+              </span>
             </div>
           </div>
-        )}
+        </header>
 
         <main
           className={`content${shownPage === 'mods' ? ' content-mods' : ''}${
@@ -2036,8 +1960,6 @@ function AppShell({
         >
           {shownPage === 'mods' && (
             <ModsPage
-              savedCombosCollapsed={savedCombosCollapsed}
-              onSavedCombosCollapsedChange={setSavedCombosCollapsed}
               config={currentConfig}
               dirty={dirty}
               mods={mods}
@@ -2073,6 +1995,7 @@ function AppShell({
               onFeedback={(message) => setFeedback({ message, canUndo: false })}
               imageMode={imageMode}
               comboIconRows={comboIconRows}
+              settingsPaneRef={settingsPaneRef}
             />
           )}
           {shownPage === 'settings' && (
@@ -2128,6 +2051,7 @@ function AppShell({
           mods={mods}
           dirty={dirty}
           writeTarget={localGame ? MODS_CONFIG_FILE_NAME : undefined}
+          writesSettings={localGame?.writeMode === 'dev-server'}
           imageMode={imageMode}
           closing={voicePresence.closing}
           onClose={() => setVoiceOpen(false)}
@@ -2145,6 +2069,7 @@ function AppShell({
             shownModal.returnTo ? copy.defaultComboName(savedComboList.length) : ''
           }
           writeTarget={localGame ? MODS_CONFIG_FILE_NAME : undefined}
+          writesSettings={localGame?.writeMode === 'dev-server'}
           closing={modalPresence.closing}
           onCancel={() => setModal(null)}
           onSave={handleSaveCombo}
@@ -2157,6 +2082,7 @@ function AppShell({
           mods={mods}
           imageMode={imageMode}
           writeTarget={localGame ? MODS_CONFIG_FILE_NAME : undefined}
+          writesSettings={localGame?.writeMode === 'dev-server'}
           closing={modalPresence.closing}
           onCancel={() => setModal(null)}
           onConfirm={() => {
@@ -2236,6 +2162,43 @@ function AppShell({
 
 // ---------- 页面组件 ----------
 
+/** 标题行搜索框。放大镜只作识别，真正输入仍走旁边的文本框。 */
+function SectionSearchField({
+  className,
+  value,
+  placeholder,
+  ariaLabel,
+  onChange,
+}: {
+  className: string
+  value: string
+  placeholder: string
+  ariaLabel: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <label className={className}>
+      <svg className="section-search-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <path
+          d="M16 16.5 20.5 21"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      </svg>
+      <input
+        type="search"
+        value={value}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  )
+}
+
 function CombosPage({
   combos,
   activeComboId,
@@ -2246,8 +2209,6 @@ function CombosPage({
   modById,
   imageMode,
   comboIconRows,
-  savedCollapsed,
-  onToggleSavedCollapsed,
   onStartSwitch,
   onCopyCombo,
   onExportCombo,
@@ -2263,8 +2224,6 @@ function CombosPage({
   modById: Record<string, ModInfo>
   imageMode: ModImageMode
   comboIconRows: number
-  savedCollapsed: boolean
-  onToggleSavedCollapsed: () => void
   onStartSwitch: (combo: Combo) => void
   onCopyCombo: (combo: Combo) => void
   onExportCombo: (combo: Combo) => void
@@ -2272,6 +2231,9 @@ function CombosPage({
   onRequestDeleteCombo: (combo: Combo) => void
 }) {
   const copy = useUiCopy()
+  /** 组合区搜索词。只过滤卡片显示，不改已保存组合。 */
+  const [comboQuery, setComboQuery] = useState('')
+  const comboSearchActive = comboQuery.trim().length > 0
   const savedCombos = combos.filter((c) => c.id !== 'local-current')
   const gameCombo = combos.find((c) => c.id === 'local-current') ?? null
   const activeCombo = combos.find((c) => c.id === activeComboId) ?? null
@@ -2280,11 +2242,22 @@ function CombosPage({
       ? copy.localCurrentCombo
       : activeCombo.name
     : copy.customConfig
+  function comboMatchesQuery(name: string, note: string): boolean {
+    const needle = comboQuery.trim().toLowerCase()
+    if (!needle) return true
+    return name.toLowerCase().includes(needle) || note.toLowerCase().includes(needle)
+  }
   /**
    * 游戏内配置卡片只代表「当前配置不属于任何已保存组合」的情形：
    * 当前生效的是游戏内配置且没有未保存改动时才展示；切换到任一已保存组合后它就不再存在。
    */
   const showGameConfigCard = Boolean(gameCombo) && activeComboId === 'local-current' && !dirty
+  const visibleGameConfigCard =
+    showGameConfigCard && comboMatchesQuery(copy.localCurrentCombo, gameCombo?.note ?? '')
+  const visibleDirtyCard = dirty && comboMatchesQuery(currentName, copy.unsavedTempNote)
+  const visibleSavedCombos = savedCombos.filter((combo) => comboMatchesQuery(combo.name, combo.note))
+  const visibleComboCount =
+    visibleSavedCombos.length + (visibleGameConfigCard ? 1 : 0) + (visibleDirtyCard ? 1 : 0)
   const unsavedExportCombo: Combo = {
     id: 'unsaved-current',
     name: currentName,
@@ -2296,7 +2269,7 @@ function CombosPage({
   /* 窄屏组合卡横排。滚轮在卡片条上时改成左右滑动；滑到两端后不再带动整页，因为组合加模组页本身不滚动。宽屏改纵向滚动，这里不拦截。 */
   useEffect(() => {
     const el = comboBodyRef.current
-    if (!el || savedCollapsed) return
+    if (!el) return
     const onWheel = (e: WheelEvent) => {
       if (window.matchMedia('(min-width: 1680px)').matches) return
       if (el.scrollWidth <= el.clientWidth + 1) return
@@ -2309,40 +2282,41 @@ function CombosPage({
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [savedCollapsed])
+  }, [])
   return (
     <div className="stack combos-tab">
-      <section className={`combo-saved${savedCollapsed ? ' is-collapsed' : ''}`}>
+      <section className="combo-saved">
         <div className="section-head combo-saved-head">
-          <button
-            type="button"
-            className="combo-saved-toggle"
-            aria-expanded={!savedCollapsed}
-            aria-controls="saved-combos-body"
-            title={savedCollapsed ? copy.expandSavedCombos : copy.collapseSavedCombos}
-            onClick={onToggleSavedCollapsed}
-          >
-            <span className="combo-saved-caret combo-saved-caret-narrow" aria-hidden="true">
-              {savedCollapsed ? '▸' : '▾'}
-            </span>
-            <span className="combo-saved-caret combo-saved-caret-wide" aria-hidden="true">
-              {savedCollapsed ? '▸' : '◂'}
-            </span>
+          {/* 统计紧贴标题，搜索框固定在标题行右侧。组合区不再折叠。 */}
+          <div className="combo-saved-heading">
             <span className="combo-saved-title">{copy.savedCombos}</span>
-          </button>
-          <span className="muted small">{copy.comboCountHint(savedCombos.length)}</span>
+            <span className="muted small">
+              {comboSearchActive
+                ? copy.comboSearchSummary(visibleComboCount)
+                : copy.comboCountHint(savedCombos.length)}
+            </span>
+          </div>
+          <SectionSearchField
+            className="combo-search"
+            value={comboQuery}
+            placeholder={copy.searchCombosPlaceholder}
+            ariaLabel={copy.searchCombos}
+            onChange={setComboQuery}
+          />
         </div>
         <div
           id="saved-combos-body"
           ref={comboBodyRef}
           className="combo-saved-body"
-          hidden={savedCollapsed}
         >
           {savedCombos.length === 0 && !dirty && !showGameConfigCard && (
             <p className="muted">{copy.noSavedCombos}</p>
           )}
+          {comboSearchActive && visibleComboCount === 0 && (
+            <p className="muted">{copy.noComboSearchMatch}</p>
+          )}
           <div className="combo-grid">
-            {showGameConfigCard && gameCombo && (
+            {visibleGameConfigCard && gameCombo && (
               <TempConfigCard
                 title={copy.localCurrentCombo}
                 badges={[{ text: copy.inUse, tone: 'ok' }]}
@@ -2382,7 +2356,7 @@ function CombosPage({
                 </button>
               </TempConfigCard>
             )}
-            {dirty && (
+            {visibleDirtyCard && (
               <TempConfigCard
                 title={currentName}
                 badges={[{ text: copy.inUse, tone: 'ok' }]}
@@ -2417,7 +2391,7 @@ function CombosPage({
                 </button>
               </TempConfigCard>
             )}
-            {savedCombos.map((c) => {
+            {visibleSavedCombos.map((c) => {
               const isActive = c.id === activeComboId
               // 有未保存改动时，当前选中改到临时卡片；来源组合只保留还原入口，不再显示为启用中。
               const isCurrentClean = isActive && !dirty
@@ -2786,9 +2760,42 @@ function ComboModIcons({
 type ModColumn = 'enabled' | 'disabled'
 type DropZone = 'before' | 'after' | 'group'
 
+/** 搜索只改显示，不改启用状态和加载顺序。空查询原样返回。 */
+function modMatchesQuery(mod: ModInfo, query: string): boolean {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return true
+  return [mod.name, mod.author, mod.packageId, mod.description, mod.folderName]
+    .filter((value): value is string => Boolean(value))
+    .some((value) => value.toLowerCase().includes(needle))
+}
+
+/**
+ * 按搜索词过滤布局树。分组名命中时保留该组；否则只留下仍有匹配子项的分组。
+ * 过滤结果只用于渲染，拖放和保存仍读写原来的布局。
+ */
+function filterLayoutByQuery(
+  nodes: ModLayoutNode[],
+  query: string,
+  byId: Record<string, ModInfo>,
+): ModLayoutNode[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return nodes
+  const next: ModLayoutNode[] = []
+  for (const node of nodes) {
+    if (node.kind === 'mod') {
+      const mod = byId[node.id]
+      if (mod && modMatchesQuery(mod, needle)) next.push(node)
+      continue
+    }
+    const children = filterLayoutByQuery(node.children, needle, byId)
+    if (children.length > 0 || node.name.toLowerCase().includes(needle)) {
+      next.push({ ...node, children })
+    }
+  }
+  return next
+}
+
 function ModsPage({
-  savedCombosCollapsed,
-  onSavedCombosCollapsedChange,
   config,
   dirty,
   mods,
@@ -2818,9 +2825,8 @@ function ModsPage({
   onFeedback,
   imageMode,
   comboIconRows,
+  settingsPaneRef,
 }: {
-  savedCombosCollapsed: boolean
-  onSavedCombosCollapsedChange: (collapsed: boolean) => void
   config: ConfigState
   dirty: boolean
   mods: ModInfo[]
@@ -2858,6 +2864,7 @@ function ModsPage({
   onFeedback: (message: string) => void
   imageMode: ModImageMode
   comboIconRows: number
+  settingsPaneRef: RefObject<HTMLElement | null>
 }) {
   const copy = useUiCopy()
   const language = useUiLanguage()
@@ -2865,7 +2872,6 @@ function ModsPage({
   // 仅官方核心与 DLC 的加载顺序固定；普通模组（包括 Harmony）按各自 About.xml 的规则自由排列。
   const orderRanks = officialRankByModId(mods)
   const enabledIds = flattenLayout(layout).filter((id) => byId[id])
-  const disabledIds = flattenLayout(disabledLayout).filter((id) => byId[id])
   const enabledOrderIndex = new Map(enabledIds.map((id, index) => [id, index]))
   const [drag, setDrag] = useState<{ id: string; from: ModColumn } | null>(null)
   const [drop, setDrop] = useState<{
@@ -2876,9 +2882,14 @@ function ModsPage({
   const [comboMenuOpen, setComboMenuOpen] = useState(false)
   const comboMenuPresence = usePresence(comboMenuOpen, MOTION.dur3)
   const comboMenuRef = useRef<HTMLDivElement>(null)
-  /** 模组列表区是否折叠；与「已保存的组合」各自独立收纳在同一页内。 */
-  const [modsCollapsed, setModsCollapsed] = useState(false)
+  /** 模组区搜索词。只过滤两列显示，不改配置。 */
+  const [modQuery, setModQuery] = useState('')
   const modsScrollRef = useRef<HTMLDivElement>(null)
+  const modSearchActive = modQuery.trim().length > 0
+  const disabledView = filterLayoutByQuery(disabledLayout, modQuery, byId)
+  const enabledView = filterLayoutByQuery(layout, modQuery, byId)
+  const disabledViewIds = flattenLayout(disabledView).filter((id) => byId[id])
+  const enabledViewIds = flattenLayout(enabledView).filter((id) => byId[id])
 
   // ---- 模组列表虚拟化：两列各自独立滚动，只渲染视口附近节点，其余用上下留白占位。 ----
   const VIRTUAL_GAP = 8
@@ -2984,7 +2995,7 @@ function ModsPage({
     layout,
     drag,
     collapsedGroups,
-    modsCollapsed,
+    modQuery,
     nodeHeightsCache,
   ])
 
@@ -2998,11 +3009,10 @@ function ModsPage({
       setColumnScrollTop((prev) => (prev[col] === next ? prev : { ...prev, [col]: next }))
     })
   }
-  /** 当前打开 Mod 设置弹窗的目标模组；null 表示弹窗关闭。 */
+  /** 右侧栏正在编辑的模组。null 表示还没有点选任何模组的设置。 */
   const [settingsModId, setSettingsModId] = useState<string | null>(null)
   const settingsTarget = settingsModId ? (byId[settingsModId] ?? null) : null
-  const settingsPresence = usePresenceValue(settingsTarget, MOTION.dur5)
-  const closeSettingsDialog = useCallback(() => setSettingsModId(null), [])
+  const closeSettingsPane = useCallback(() => setSettingsModId(null), [])
   /** 文本被省略号截断时，鼠标悬浮在对应部分上显示完整内容的浮层。 */
   const [hoverTip, setHoverTip] = useState<{
     text: string
@@ -3476,6 +3486,7 @@ function ModsPage({
             onOpenSettings={() => {
               hideHoverTip()
               setSettingsModId(id)
+              window.requestAnimationFrame(() => settingsPaneRef.current?.focus())
             }}
             isEnabled={isEnabled}
             orderLocked={isOfficial}
@@ -3505,7 +3516,8 @@ function ModsPage({
     siblingCount: number,
   ) {
     const key = groupNodeKey(group.id)
-    const collapsed = collapsedGroups.has(group.id)
+    // 搜索时强制展开分组，避免匹配项藏在折叠组里。
+    const collapsed = !modSearchActive && collapsedGroups.has(group.id)
     const childIds = flattenLayout(group.children)
     const groupOrderLocked = col === 'enabled' && groupContainsOfficial(group.children)
     let orderText = ''
@@ -3669,8 +3681,8 @@ function ModsPage({
     }
   }
 
-  const disabledVirtual = renderVirtualNodes(disabledLayout, 'disabled')
-  const enabledVirtual = renderVirtualNodes(layout, 'enabled')
+  const disabledVirtual = renderVirtualNodes(disabledView, 'disabled')
+  const enabledVirtual = renderVirtualNodes(enabledView, 'enabled')
 
   const columnClass = (col: ModColumn) =>
     `panel mods-column${
@@ -3692,8 +3704,6 @@ function ModsPage({
           modById={byId}
           imageMode={imageMode}
           comboIconRows={comboIconRows}
-          savedCollapsed={savedCombosCollapsed}
-          onToggleSavedCollapsed={() => onSavedCombosCollapsedChange(!savedCombosCollapsed)}
           onStartSwitch={onStartSwitch}
           onCopyCombo={onCopyCombo}
           onExportCombo={onExportCombo}
@@ -3701,30 +3711,33 @@ function ModsPage({
           onRequestDeleteCombo={onRequestDeleteCombo}
         />
 
-        <section className={`combo-saved mods-section${modsCollapsed ? ' is-collapsed' : ''}`}>
+        <div className="mods-workbench">
+        <section className="combo-saved mods-section">
           <div className="section-head combo-saved-head">
-            <button
-              type="button"
-              className="combo-saved-toggle"
-              aria-expanded={!modsCollapsed}
-              aria-controls="mods-section-body"
-              title={modsCollapsed ? copy.expandModsList : copy.collapseModsList}
-              onClick={() => setModsCollapsed((v) => !v)}
-            >
-              <span className="combo-saved-caret" aria-hidden="true">
-                {modsCollapsed ? '▸' : '▾'}
-              </span>
+            {/* 统计紧贴标题，带放大镜的搜索框放在标题行右侧。 */}
+            <div className="combo-saved-heading">
               <span className="combo-saved-title">{copy.navMods}</span>
-            </button>
-            <span className="muted small">{copy.modsSummary(mods.length, enabledIds.length)}</span>
+              <span className="muted small">
+                {modSearchActive
+                  ? copy.modsSearchSummary(disabledViewIds.length + enabledViewIds.length)
+                  : copy.modsSummary(mods.length, enabledIds.length)}
+              </span>
+            </div>
+            <SectionSearchField
+              className="mods-search"
+              value={modQuery}
+              placeholder={copy.searchModsPlaceholder}
+              ariaLabel={copy.searchMods}
+              onChange={setModQuery}
+            />
           </div>
-          <div id="mods-section-body" className="combo-saved-body" hidden={modsCollapsed}>
+          <div id="mods-section-body" className="combo-saved-body">
       <div className="mods-columns">
         <section className={columnClass('disabled')} aria-label={copy.disabledMods}>
           <div className="mods-column-head">
             <div className="section-head section-head-tight mods-column-titlebar">
               <h2>{copy.disabled}</h2>
-              <span className="muted small mods-column-count">{copy.modsInGroup(disabledIds.length)}</span>
+              <span className="muted small mods-column-count">{copy.modsInGroup(disabledViewIds.length)}</span>
             </div>
             <p className="muted small mods-column-hint">
               {copy.disabledHelp}
@@ -3739,8 +3752,10 @@ function ModsPage({
             onDragOver={(e) => handleAppendDragOver(e, 'disabled')}
             onDrop={(e) => handleDrop(e, 'disabled')}
           >
-            {disabledIds.length === 0 && !drag && (
-              <p className="muted mods-column-empty">{copy.allInstalledEnabled}</p>
+            {disabledViewIds.length === 0 && !drag && (
+              <p className="muted mods-column-empty">
+                {modSearchActive ? copy.noSearchMatch : copy.allInstalledEnabled}
+              </p>
             )}
             <ul
               className="mod-list"
@@ -3776,7 +3791,7 @@ function ModsPage({
           <div className="mods-column-head">
             <div className="section-head section-head-tight mods-column-titlebar">
               <h2>{copy.enabledOrdered}</h2>
-              <span className="muted small mods-column-count">{copy.modsInGroup(enabledIds.length)}</span>
+              <span className="muted small mods-column-count">{copy.modsInGroup(enabledViewIds.length)}</span>
             </div>
             <p className="muted small mods-column-hint">
               {copy.enabledHelp}
@@ -3791,8 +3806,10 @@ function ModsPage({
             onDragOver={(e) => handleAppendDragOver(e, 'enabled')}
             onDrop={(e) => handleDrop(e, 'enabled')}
           >
-            {enabledIds.length === 0 && !drag && (
-              <p className="muted mods-column-empty">{copy.noneEnabled}</p>
+            {enabledViewIds.length === 0 && !drag && (
+              <p className="muted mods-column-empty">
+                {modSearchActive ? copy.noSearchMatch : copy.noneEnabled}
+              </p>
             )}
             <ul
               className="mod-list"
@@ -3825,9 +3842,6 @@ function ModsPage({
         </section>
       </div>
           </div>
-        </section>
-      </div>
-
       <div className="mods-dock" role="toolbar" aria-label={copy.modsToolbar}>
         <div className="mods-dock-meta">
           <span className="muted small">
@@ -3908,7 +3922,6 @@ function ModsPage({
                   className="quick-menu-item mods-dock-menu-manage"
                   onClick={() => {
                     setComboMenuOpen(false)
-                    onSavedCombosCollapsedChange(false)
                     modsScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
                   }}
                 >
@@ -3923,6 +3936,28 @@ function ModsPage({
           <button type="button" className="btn" disabled={refreshing} onClick={onRefreshMods}>
             {copy.refreshList}
           </button>
+        </div>
+      </div>
+        </section>
+        {/* 右侧栏显示当前点选模组的设置，不再弹出悬浮窗，也不放客户端设置。 */}
+        <aside
+          id="settings-pane"
+          className="mods-settings-pane"
+          ref={settingsPaneRef}
+          tabIndex={-1}
+          aria-label={copy.modSettingsPane}
+        >
+          <ModSettingsPane
+            mod={settingsTarget}
+            config={config}
+            mods={mods}
+            onSetting={onSetting}
+            showHoverTip={showHoverTip}
+            scheduleHideHoverTip={scheduleHideHoverTip}
+            hideHoverTip={hideHoverTip}
+            onClose={closeSettingsPane}
+          />
+        </aside>
         </div>
       </div>
 
@@ -3946,22 +3981,6 @@ function ModsPage({
           document.body,
         )}
 
-      {settingsPresence.mounted &&
-        settingsPresence.value &&
-        createPortal(
-          <ModSettingsDialog
-            mod={settingsPresence.value}
-            config={config}
-            mods={mods}
-            onSetting={onSetting}
-            showHoverTip={showHoverTip}
-            scheduleHideHoverTip={scheduleHideHoverTip}
-            hideHoverTip={hideHoverTip}
-            closing={settingsPresence.closing}
-            onClose={closeSettingsDialog}
-          />,
-          document.body,
-        )}
     </div>
   )
 }
@@ -4088,7 +4107,6 @@ function ModSettingsSection({
     <button
       type="button"
       className="mod-settings"
-      aria-haspopup="dialog"
       aria-label={`${mod.name} ${copy.settings}${modifiedLabel ? ` · ${modifiedLabel}` : ''}`}
       onClick={onOpenSettings}
     >
@@ -4105,8 +4123,8 @@ function ModSettingsSection({
   )
 }
 
-/** Mod 设置弹窗：把原先在卡片内展开的设置项集中到独立滚动面板，卡片布局保持固定。 */
-function ModSettingsDialog({
+/** 右侧模组设置栏。点卡片上的「设置」后在这里改值，不再弹出悬浮窗。 */
+function ModSettingsPane({
   mod,
   config,
   mods,
@@ -4114,39 +4132,28 @@ function ModSettingsDialog({
   showHoverTip,
   scheduleHideHoverTip,
   hideHoverTip,
-  closing,
   onClose,
 }: {
-  mod: ModInfo
+  mod: ModInfo | null
   config: ConfigState
   mods: ModInfo[]
   onSetting: (key: string, value: string) => void
   showHoverTip: (e: ReactMouseEvent<HTMLElement>, text: string, force?: boolean) => void
   scheduleHideHoverTip: () => void
   hideHoverTip: () => void
-  closing: boolean
   onClose: () => void
 }) {
   const copy = useUiCopy()
   const titleId = useId()
-  const closeRef = useRef<HTMLButtonElement>(null)
-  const previousFocusRef = useRef<HTMLElement | null>(null)
 
-  useEffect(() => {
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
-    closeRef.current?.focus()
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      onClose()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-      if (previousFocusRef.current?.isConnected) previousFocusRef.current.focus()
-    }
-  }, [onClose])
+  if (!mod) {
+    return (
+      <section className="panel mod-settings-pane-empty">
+        <h2>{copy.modSettingsPane}</h2>
+        <p className="muted">{copy.pickModSettings}</p>
+      </section>
+    )
+  }
 
   let modifiedCount = 0
   for (const s of mod.settings) {
@@ -4155,94 +4162,82 @@ function ModSettingsDialog({
   }
 
   return (
-    <div
-      className={`modal-backdrop${closing ? ' is-closing' : ''}`}
-      role="presentation"
-      onClick={onClose}
-    >
-      <div
-        className="modal mod-settings-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mod-settings-modal-head">
-          <div className="mod-settings-modal-title">
-            <div className="eyebrow">{copy.settings}</div>
-            <h2 id={titleId}>{mod.name}</h2>
-            {modifiedCount > 0 && (
-              <p className="mod-settings-modal-count muted small">
-                {copy.modifiedCount(modifiedCount)}
-              </p>
-            )}
-          </div>
-          <button
-            ref={closeRef}
-            type="button"
-            className="btn btn-small mod-settings-modal-close"
-            onClick={onClose}
-          >
-            {copy.close}
-          </button>
-        </div>
-        <div className="mod-settings-modal-body">
-          <div className="settings-grid">
-            {mod.settings.map((setting) => {
-              const key = settingKey(mod.id, setting.key)
-              const value = config.settings[key] ?? setting.defaultValue
-              const modified = isModifiedSetting(mod.id, setting.key, value, mods)
-              let enabled = true
-              if (setting.showWhen) {
-                const depKey = settingKey(mod.id, setting.showWhen.key)
-                const depSetting = mod.settings.find((s) => s.key === setting.showWhen!.key)
-                const depValue = config.settings[depKey] ?? depSetting?.defaultValue ?? ''
-                enabled = depValue === setting.showWhen.value
-              }
-              return (
-                <SettingControl
-                  key={setting.key}
-                  settingKey={key}
-                  setting={setting}
-                  value={value}
-                  modified={modified}
-                  enabled={enabled && !setting.readOnly}
-                  showHoverTip={showHoverTip}
-                  scheduleHideHoverTip={scheduleHideHoverTip}
-                  hideHoverTip={hideHoverTip}
-                  onChange={onSetting}
-                />
-              )
-            })}
-          </div>
-          {mod.translations && mod.translations.length > 0 && (
-            <div className="settings-translation small">
-              <strong>{copy.translationSource}</strong>
-              {mod.translations.map((t) => (
-                <div
-                  key={`${t.folderName}-${t.packageId ?? t.modName}`}
-                  className="translation-source-item"
-                >
-                  <span>
-                    {t.modName}
-                    {copy.translationMeta(t.author, t.folderName, t.language)}
-                  </span>
-                  <span className="translation-files">
-                    <code>{t.files.join(copy.filesJoiner)}</code>
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-          {mod.settingsSource && (
-            <p className="settings-source muted small">
-              {copy.readFrom}
-              <code>{mod.settingsSource}</code>
+    <section className="panel mod-settings-pane" aria-labelledby={titleId}>
+      <div className="mod-settings-modal-head">
+        <div className="mod-settings-modal-title">
+          <div className="eyebrow">{copy.modSettingsPane}</div>
+          <h2 id={titleId}>{mod.name}</h2>
+          {modifiedCount > 0 && (
+            <p className="mod-settings-modal-count muted small">
+              {copy.modifiedCount(modifiedCount)}
             </p>
           )}
         </div>
+        <button
+          type="button"
+          className="btn btn-small mod-settings-modal-close"
+          onClick={onClose}
+        >
+          {copy.close}
+        </button>
       </div>
-    </div>
+      {/* 设置项在上，读取来源由样式贴到栏底。 */}
+      <div className="mod-settings-pane-body">
+        <div className="settings-grid">
+          {mod.settings.map((setting) => {
+            const key = settingKey(mod.id, setting.key)
+            const value = config.settings[key] ?? setting.defaultValue
+            const modified = isModifiedSetting(mod.id, setting.key, value, mods)
+            let enabled = true
+            if (setting.showWhen) {
+              const depKey = settingKey(mod.id, setting.showWhen.key)
+              const depSetting = mod.settings.find((s) => s.key === setting.showWhen!.key)
+              const depValue = config.settings[depKey] ?? depSetting?.defaultValue ?? ''
+              enabled = depValue === setting.showWhen.value
+            }
+            return (
+              <SettingControl
+                key={setting.key}
+                settingKey={key}
+                setting={setting}
+                value={value}
+                modified={modified}
+                enabled={enabled && !setting.readOnly}
+                showHoverTip={showHoverTip}
+                scheduleHideHoverTip={scheduleHideHoverTip}
+                hideHoverTip={hideHoverTip}
+                onChange={onSetting}
+              />
+            )
+          })}
+        </div>
+        {mod.translations && mod.translations.length > 0 && (
+          <div className="settings-translation small">
+            <strong>{copy.translationSource}</strong>
+            {mod.translations.map((t) => (
+              <div
+                key={`${t.folderName}-${t.packageId ?? t.modName}`}
+                className="translation-source-item"
+              >
+                <span>
+                  {t.modName}
+                  {copy.translationMeta(t.author, t.folderName, t.language)}
+                </span>
+                <span className="translation-files">
+                  <code>{t.files.join(copy.filesJoiner)}</code>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        {mod.settingsSource && (
+          <p className="settings-source muted small">
+            {copy.readFrom}
+            <code>{mod.settingsSource}</code>
+          </p>
+        )}
+      </div>
+    </section>
   )
 }
 

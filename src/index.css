@@ -808,8 +808,13 @@ button {
     visibility var(--dur-2) var(--ease-standard);
 }
 
-/* 设置按钮靠窗口右缘，浮层右对齐，避免名称被窗口边缘裁切。 */
-.corner-dock .sidebar-icon-tip:last-child::after {
+/* 顶栏图标靠窗口右缘。名称浮层改到按钮下方，并右对齐，避免被窗口上沿和右沿裁切。 */
+.topbar-actions .sidebar-icon-tip::after {
+  bottom: auto;
+  top: calc(100% + 8px);
+}
+
+.topbar-actions .sidebar-icon-tip:last-child::after {
   left: auto;
   right: 0;
   transform: none;
@@ -1071,7 +1076,7 @@ button {
   overflow: auto;
 }
 
-/* Mod 页：固定主区高度，组合区和模组列跟着屏幕伸缩。底部托板继续悬浮叠在内容上。 */
+/* Mod 页：固定主区高度，组合区和模组列跟着屏幕伸缩。 */
 .main-mods {
   height: 100%;
   overflow: hidden;
@@ -1083,14 +1088,13 @@ button {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  /* 内容铺到窗口底部。托板悬浮叠在列上，不在这里预留一整块底栏。 */
-  padding-bottom: 16px;
+  padding-bottom: 12px;
 }
 
 .topbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 16px;
   padding: 18px 28px 14px;
   background: rgba(15, 22, 26, 0.94);
@@ -1102,12 +1106,38 @@ button {
   backdrop-filter: blur(6px);
 }
 
-.topbar-status {
+/* 中间列吃掉标题和右侧操作之间的空位，提示条在这块空位里居中。 */
+.topbar-center {
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/* 启动、语音和设置入口固定在顶栏右侧，不再使用底部悬浮托板。 */
+.topbar-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
   align-items: center;
+}
+
+.topbar-icon-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 顶栏图标按钮与「启动游戏」「语音指令」同高，避免一排控件高低不齐。 */
+.topbar-icon-actions .icon-btn {
+  width: 38px;
+  height: 38px;
+}
+
+.topbar-icon-actions .icon-btn svg {
+  width: 18px;
+  height: 18px;
 }
 
 .pill {
@@ -1156,19 +1186,27 @@ button {
 }
 
 .banner {
-  margin: 14px 28px 0;
+  margin: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  max-width: 100%;
   background: var(--accent-soft);
   border: 1px solid #6d5729;
   color: var(--accent-ink);
   border-radius: var(--radius-sm);
-  padding: 9px 12px;
-  font-size: 14px;
+  padding: 6px 10px;
+  font-size: 13px;
   z-index: 4;
   animation: banner-in var(--dur-4) var(--ease-emphasized);
+}
+
+.banner > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .banner-actions {
@@ -1418,34 +1456,12 @@ button {
   align-items: center;
 }
 
-.combo-saved-toggle {
+/* 标题和统计排在左侧，搜索框靠右。 */
+.combo-saved-heading {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: -4px;
-  padding: 2px 4px;
-  border: 1px solid transparent;
-  border-radius: 2px;
-  background: transparent;
-  color: var(--ink-strong);
-  cursor: pointer;
-}
-
-.combo-saved-toggle:hover .combo-saved-title {
-  color: #f0d79c;
-}
-
-.combo-saved-caret {
-  display: inline-block;
-  width: 12px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1;
-  text-align: center;
-}
-
-.combo-saved-caret-wide {
-  display: none;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
 }
 
 .combo-saved-title {
@@ -1464,11 +1480,13 @@ button {
   display: none;
 }
 
-/* 窄屏组合卡横排轮动：卡片固定宽度，超出后左右滑动。 */
+/* 窄屏组合卡横排轮动：卡片固定宽度，超出后左右滑动。
+   四周留出空隙，避免当前组合的外圈高亮被滚动容器裁切。 */
 .combos-tab .combo-saved-body {
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x proximity;
+  padding: 4px;
 }
 
 .combo-grid {
@@ -1841,18 +1859,108 @@ button {
   min-height: 0;
 }
 
-.mods-scroll > .mods-section {
+.mods-scroll > .mods-workbench {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* 模组区占左侧三分之二，设置页占右侧三分之一，并排铺在组合区下方。 */
+.mods-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.mods-workbench > .mods-section,
+.mods-settings-pane {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.mods-settings-pane {
+  overflow: auto;
+  padding: 2px;
+}
+
+.mods-settings-pane:focus {
+  outline: none;
+}
+
+.mods-settings-pane .stack {
+  gap: 10px;
+}
+
+.mods-settings-pane .panel {
+  padding: 12px;
+}
+
+.mods-settings-pane .settings-row {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.mod-settings-pane,
+.mod-settings-pane-empty {
+  min-height: 100%;
+}
+
+/* 设置栏铺满右侧高度。设置项较少时，读取来源贴在栏底，不跟在最后一项后面悬空。 */
+.mod-settings-pane {
+  display: flex;
+  flex-direction: column;
+}
+
+.mod-settings-pane-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 10px;
+}
+
+.mod-settings-pane .settings-grid {
+  padding-top: 2px;
+}
+
+.mods-search,
+.combo-search {
+  position: relative;
+  flex: 0 1 240px;
+  min-width: 140px;
+  max-width: 280px;
+  margin-left: auto;
+}
+
+.section-search-icon {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.mods-search input,
+.combo-search input {
+  width: 100%;
+  padding: 4px 8px 4px 28px;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
 }
 
 /* 组合区和模组区上下排列时，组合卡过高就限制组合区高度，把剩余高度留给模组列。超出的组合卡在组合区内滚动。 */
 @media (max-width: 1679px) {
   /* 窄屏纵向空间紧，页面收紧提示条、内容区和各模块之间的间距，让组合卡和模组列表多露出几行。 */
   .main-mods .banner {
-    margin-top: 6px;
-    padding-top: 6px;
-    padding-bottom: 6px;
+    padding-top: 4px;
+    padding-bottom: 4px;
   }
 
   .content.content-mods {
@@ -1894,7 +2002,7 @@ button {
     overflow: hidden;
   }
 
-  .mods-scroll > .mods-section {
+  .mods-scroll > .mods-workbench {
     min-height: 180px;
   }
 
@@ -1945,7 +2053,7 @@ button {
     height: 100%;
   }
 
-  .mods-scroll > .mods-section {
+  .mods-scroll > .mods-workbench {
     flex: 6 1 0;
     min-width: 0;
     min-height: 0;
@@ -1958,22 +2066,14 @@ button {
     min-height: 0;
   }
 
-  .combo-saved-caret-narrow {
-    display: none;
-  }
-
-  .combo-saved-caret-wide {
-    display: inline-block;
-  }
-
-  /* 宽屏组合卡改成单列。组合区铺满剩余高度；卡片超出时只在组合区内部滚动。底部留白让最后一张卡能滚到启动托板上方。 */
+  /* 宽屏组合卡改成单列。组合区铺满剩余高度；卡片超出时只在组合区内部滚动。四周留白保住当前组合的外圈高亮。 */
   .combos-tab .combo-saved-body {
     flex: 1;
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
     scroll-snap-type: none;
-    padding-bottom: 160px;
+    padding: 4px;
   }
 
   .combos-tab .combo-grid {
@@ -1999,34 +2099,6 @@ button {
     flex: 1;
     height: auto;
     min-height: 0;
-  }
-
-  /* 宽屏折叠组合区时收到左侧窄条，把宽度让给模组区。 */
-  .mods-scroll > .combos-tab:has(.combo-saved.is-collapsed) {
-    flex: 0 0 48px;
-    width: 48px;
-  }
-
-  .combos-tab .combo-saved.is-collapsed .combo-saved-head {
-    flex-direction: column;
-    align-items: center;
-    margin-bottom: 0;
-  }
-
-  .combos-tab .combo-saved.is-collapsed .combo-saved-toggle {
-    flex-direction: column;
-    width: 100%;
-    margin-left: 0;
-    padding: 8px 4px;
-  }
-
-  .combos-tab .combo-saved.is-collapsed .combo-saved-title {
-    writing-mode: vertical-rl;
-    letter-spacing: 0.18em;
-  }
-
-  .combos-tab .combo-saved.is-collapsed .muted.small {
-    display: none;
   }
 
   /* 超宽屏下给模组卡片设上限并在列内居中，避免继续被拉大。 */
@@ -2080,17 +2152,15 @@ button {
   white-space: nowrap;
 }
 
-.mods-column-body {
+  .mods-column-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   /* 右侧预留 10px 滚动条槽：右内边距取 2px，使卡片左右视觉留白同为 12px。
-     左侧多留 12px（用负外边距抵消，不改变卡片位置），用于容纳卡片边框外的竖排新建分组提示。
-     底部留白让最后几张模组卡片能滚到悬浮托板上方。 */
+     左侧多留 12px（用负外边距抵消，不改变卡片位置），用于容纳卡片边框外的竖排新建分组提示。 */
   margin-left: -12px;
-  /* 底部留白让最后几张模组卡片能滚到悬浮托板上方。列本身仍铺到窗口底部，托板叠在列上。 */
-  padding: 2px 2px 168px 24px;
+  padding: 2px 2px 8px 24px;
   scrollbar-gutter: stable;
 }
 
@@ -2116,26 +2186,20 @@ button {
   line-height: 1.45;
 }
 
-/* ---------- Mod 页底部悬浮操作坞：固定跟随视口底部 ---------- */
+/* ---------- Mod 分区底部操作栏：钉在模组列表下方，不随列表滚动，也不再悬浮叠在卡片上。 ---------- */
 
 .mods-dock {
-  position: fixed;
-  /* 左侧留给启动托板，右侧留给设置按钮，操作托板在中间居中。 */
-  left: calc(248px + (100vw - 248px - 96px) / 2);
-  bottom: 16px;
-  transform: translateX(-50%);
-  z-index: 30;
-  width: max-content;
-  max-width: calc(100vw - 248px - 96px - 32px);
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
   flex-wrap: wrap;
+  margin-top: 8px;
   padding: 8px 12px;
-  box-shadow:
-    0 0 0 var(--bevel-outline-w) var(--bevel-outline),
-    0 12px 32px rgba(0, 0, 0, 0.5);
 }
 
 .mods-dock-meta {
@@ -2238,8 +2302,9 @@ button {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  /* 设置详情限制在卡片内，超出部分在详情里滚动，不把卡片撑高。 */
+  justify-content: flex-start;
+  /* 按钮行绝对定位在正文底部，卡片内容高低变化时按钮位置保持不变。 */
+  position: relative;
   overflow: hidden;
 }
 
@@ -2527,6 +2592,10 @@ button {
 .mod-main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  /* 底部留给固定按钮行，简介和译文说明不能把按钮顶下去。 */
+  overflow: hidden;
+  padding-bottom: 40px;
 }
 
 /* 头部子分组从正文左对齐线起排：图标左缘与简介左缘平行。 */
@@ -2623,24 +2692,34 @@ button {
   animation: tip-out var(--dur-2) var(--ease-emphasized) forwards;
 }
 
-/* 控件行独占卡片整行宽度（左对齐卡片内边距）：设置按钮固定在左侧基准宽度，
+/* 控件行钉在卡片底部：设置按钮固定在左侧基准宽度，
    上移/下移/启停按钮紧跟其右；无设置项的卡片显示同宽同高的禁用按钮「无设置项」，
-   使各卡按钮纵向对齐。设置项统一在弹窗里修改，卡片高度与布局保持不变。 */
+   使各卡按钮位置一致。设置项在右侧栏修改，卡片高度与按钮位置保持不变。 */
 .mod-controls {
   --mod-settings-w: 68px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  margin-top: 8px;
+  height: 32px;
+  margin-top: 0;
 }
 
 .mod-actions {
   display: flex;
   gap: 4px;
   flex-wrap: nowrap;
+  flex: 0 0 auto;
   justify-content: flex-start;
   margin-top: 0;
+}
+
+.mod-actions .btn-small {
+  flex: 0 0 auto;
 }
 
 .mod-settings,
@@ -2744,6 +2823,9 @@ button {
   margin: 2px 0 0;
   line-height: 1.5;
   color: #a9c8e2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mods-toolbar {
@@ -2770,6 +2852,12 @@ button {
   border-top: 1px dashed var(--line);
   line-height: 1.5;
   word-break: break-all;
+}
+
+/* 右侧设置栏里，读取来源吃掉剩余高度，始终贴在栏底。设置项过多时仍跟在内容后面，由外层滚动。 */
+.mod-settings-pane .settings-source {
+  margin-top: auto;
+  padding-top: 10px;
 }
 
 .settings-source code,
@@ -3603,10 +3691,12 @@ button {
   width: min(600px, 100%);
 }
 
-/* 切换确认框：尺寸固定，展开 / 收起差异折叠节时外框不跳动；
-   差异清单区域独立滚动，标题与底部操作按钮保持可见。 */
+/* 切换确认框：高度跟随标题、说明和差异清单。
+   清单过长时外框停在上限，清单自己滚动，标题与底部按钮保持可见。
+   没有差异时外框收成内容高度，避免留下大块空白。 */
 .modal.modal-preview {
-  height: min(540px, calc(100vh - 40px));
+  height: auto;
+  max-height: min(540px, calc(100vh - 40px));
   overflow: hidden;
 }
 
@@ -6361,8 +6451,7 @@ button {
     min-height: 0;
     overflow: hidden;
     padding-top: 6px;
-    /* 窄屏内容仍铺到窗口底部。托板叠在列上，不预留底栏。 */
-    padding-bottom: 12px;
+    padding-bottom: 8px;
   }
 
   /* 窄屏高度不够时，页面收起组合卡备注、日期和模组列操作说明，给模组列表留出可见高度。 */
@@ -6387,8 +6476,13 @@ button {
     max-height: calc(100% - 178px);
   }
 
-  .mods-scroll > .mods-section {
+  .mods-scroll > .mods-workbench {
     min-height: 168px;
+  }
+
+  .mods-workbench {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 8px;
   }
 
   .mods-page {
@@ -6409,70 +6503,16 @@ button {
     padding: 8px 10px 8px;
   }
 
-  /* 窄屏托板叠成两层，列表底部留白按这两层高度计算，最后几张卡仍能滚到托板上方。 */
   .mods-column-body {
-    padding-bottom: 196px;
+    padding-bottom: 8px;
   }
 
-  /* 窄屏启动托板改成两行：上行显示当前组合，下行并排放启动、切换和语音。 */
-  .sidebar-dock {
-    left: 12px;
-    right: 12px;
-    width: auto;
-    padding: 8px;
-  }
-
-  .launch-dock {
-    display: grid;
-    grid-template-columns: minmax(112px, 168px) minmax(0, 1fr);
-    grid-template-areas:
-      "current current"
-      "launch actions";
-    align-items: center;
-    gap: 6px 8px;
-  }
-
-  .dock-current {
-    grid-area: current;
-    flex-wrap: nowrap;
-  }
-
-  .dock-launch-btn {
-    grid-area: launch;
-    width: 100%;
-    padding: 6px 9px;
-    font-size: 15px;
-  }
-
-  .dock-actions {
-    grid-area: actions;
-  }
-
-  /* 操作托板和设置按钮同一层，贴在启动托板上方。模组数量已在模组区标题写出，这里只保留未保存标记。 */
-  .mods-dock {
-    left: 12px;
-    right: 110px;
-    transform: none;
-    bottom: 120px;
-    width: auto;
-    max-width: none;
-    justify-content: flex-end;
-  }
-
+  /* 窄屏操作栏仍钉在 Mod 分区底部。模组数量已在模组区标题写出，这里只保留未保存标记。 */
   .mods-dock-meta .muted.small {
     display: none;
   }
 
   .mods-dock-meta:not(:has(.mods-dock-dirty)) {
-    display: none;
-  }
-
-  .corner-dock {
-    right: 12px;
-    bottom: 120px;
-  }
-
-  .sidebar-foot {
     display: none;
   }
 
@@ -6482,8 +6522,7 @@ button {
     padding-right: 16px;
   }
 
-  .banner {
-    margin-left: 16px;
-    margin-right: 16px;
+  .topbar {
+    gap: 10px;
   }
 }

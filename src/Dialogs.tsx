@@ -28,6 +28,7 @@ export function SaveComboDialog({
   mods,
   defaultName,
   writeTarget,
+  writesSettings = false,
   closing = false,
   onCancel,
   onSave,
@@ -38,6 +39,8 @@ export function SaveComboDialog({
   defaultName?: string
   /** 已连接本机目录时显示：保存同时写回该文件。 */
   writeTarget?: string
+  /** 开发服务会把改过的模组设置写回设置文件；文件夹选择模式只写启用列表。 */
+  writesSettings?: boolean
   closing?: boolean
   onCancel: () => void
   /** overwriteId 有值时覆盖对应已有组合（沿用原名称与备注，只替换配置与更新时间）。 */
@@ -242,7 +245,7 @@ export function SaveComboDialog({
             )}
             {writeTarget && (
               <p className="save-summary">
-                {copy.saveWritesLocal(writeTarget)}
+                {copy.saveWritesLocal(writeTarget, writesSettings)}
               </p>
             )}
           </div>
@@ -424,6 +427,7 @@ export function SwitchPreviewDialog({
   currentConfig,
   mods,
   writeTarget,
+  writesSettings = false,
   imageMode = 'icon',
   closing = false,
   onCancel,
@@ -434,6 +438,8 @@ export function SwitchPreviewDialog({
   mods: ModInfo[]
   /** 已连接本机目录时显示：确认同时写回该文件。 */
   writeTarget?: string
+  /** 开发服务会把改过的模组设置写回设置文件；文件夹选择模式只写启用列表。 */
+  writesSettings?: boolean
   imageMode?: ModImageMode
   closing?: boolean
   onCancel: () => void
@@ -454,7 +460,7 @@ export function SwitchPreviewDialog({
         <p className="muted">{copy.switchConfirmHint}</p>
         {writeTarget && (
           <p className="muted">
-            {copy.switchWritesLocal(writeTarget)}
+            {copy.switchWritesLocal(writeTarget, writesSettings)}
           </p>
         )}
         <DiffView diff={diff} imageMode={imageMode} />

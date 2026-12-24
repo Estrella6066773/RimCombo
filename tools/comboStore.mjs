@@ -8,12 +8,10 @@
 //
 // 维护说明 · 易错
 //   组合库写在程序目录 RimCombo/Combos.json，不写进游戏 Config，也不写系统 AppData。
-//   若程序目录还没有组合库，而旧的 %LOCALAPPDATA%\RimCombo\combo-store.v1.json 还在，先迁过来。
+//   不读取旧的 %LOCALAPPDATA%\RimCombo\combo-store.v1.json。
 //   写入先落临时文件再替换，避免写到一半留下坏文件。
 //   local-current 不能入库。缺字段或重复 id 的写入请求直接拒绝。
 
-import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { findDefaultConfigDir } from './export-rimworld-config.mjs'
 import { programDataFile, readJsonFile, writeJsonFile } from './programData.mjs'
@@ -26,11 +24,6 @@ const COMBOS_FILE = 'Combos.json'
 /** 返回程序专属目录中的组合库文件路径。 */
 export function comboStorePath() {
   return programDataFile(COMBOS_FILE)
-}
-
-function legacyComboStorePath() {
-  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
-  return path.join(localAppData, 'RimCombo', 'combo-store.v1.json')
 }
 
 function normalizeConfigDir(configDir) {
@@ -139,18 +132,7 @@ function parseSavedComboRecords(value) {
   return combos
 }
 
-function migrateLegacyStoreIfNeeded() {
-  const currentPath = comboStorePath()
-  if (fs.existsSync(currentPath)) return
-  const legacyPath = legacyComboStorePath()
-  if (!fs.existsSync(legacyPath)) return
-  const parsed = readJsonFile(legacyPath)
-  if (!isRecord(parsed) || parsed.format !== COMBO_STORE_FORMAT || !isRecord(parsed.stores)) return
-  writeJsonFile(currentPath, parsed)
-}
-
 function readStoreFile() {
-  migrateLegacyStoreIfNeeded()
   const parsed = readJsonFile(comboStorePath())
   if (parsed === null) return emptyStoreFile()
   if (!isRecord(parsed) || parsed.format !== COMBO_STORE_FORMAT || !isRecord(parsed.stores)) {
