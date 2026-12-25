@@ -6,6 +6,14 @@ RimCombo 是环世界模组组合管理器。名称里的 Combo 取自「组合�
 
 > 课程交付材料（设计说明、测试记录、结论等）在 [HCI-Learning](https://github.com/Estrella6066773/HCI-Learning/tree/main/projects/final-project) 工作区维护；本仓库只放 RimCombo 程序本体与它的 issue。
 
+## 在线预览（网页原型）
+
+网页原型发布在 GitHub Pages：<https://estrella6066773.github.io/RimCombo/>
+
+- 打开即可查看，使用内置演示数据；静态页面没有本机接口，不读写 RimWorld 配置、不启动游戏、不读写本地模组文件夹。组合库的改动只在当前页面内有效，刷新后回到初始 3 套演示组合；「可用性测试」等开关保存在浏览器本地存储。完整本机能力请用 `npm run dev` 或打包后的 exe。
+- 发布方式：推送到 `main` 后由 [`.github/workflows/pages.yml`](.github/workflows/pages.yml) 执行 `npm run build` 并部署 `dist/`；`vite.config.ts` 的 `base` 为相对路径，同一份构建产物可直接挂在 `/RimCombo/` 子路径下。
+- 在线版自测记录见 HCI-Learning 的 `projects/final-project/测试记录.md` §4。
+
 ## 项目管理
 
 任务与缺陷记在本仓库的 GitHub Issues；标签与流程见 [`AGENTS.md`](AGENTS.md)。开发者「模组管理」工作台在设置中启用「开发者模组管理」后显示，按模组组织「模组资料」与「创意工坊」两个内容模块；页面只保留必要的功能说明，工作区类型、文件映射、规格与保存 / 上传边界等说明集中放在各工作台标题旁的「？」教程弹窗中。早期版本中的「版本管理」「git 历史」模拟模块已移除，版本与 git 操作交给开发者已有工具。
