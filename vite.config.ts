@@ -35,6 +35,9 @@ function localRimWorldApi(): Plugin {
 }
 
 // https://vite.dev/config/
+// base 用相对路径：同一份 dist 既挂在开发 / 桌面服务根路径，也挂在 GitHub Pages 的 /RimCombo/ 子路径。
+// 维护说明 · 联动：修改 base 后需重跑 npm run build；打包 exe 的桌面服务按根路径读取 dist，不受影响。
 export default defineConfig({
+  base: './',
   plugins: [react(), localRimWorldApi()],
 })
