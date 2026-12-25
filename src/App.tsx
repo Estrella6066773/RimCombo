@@ -159,7 +159,8 @@ const DEVELOPER_MODE_STORAGE_KEY = 'rimcombo.developerMode.v1'
 const GROUPING_ENABLED_STORAGE_KEY = 'rimcombo.groupingEnabled.v1'
 const USABILITY_TEST_MODE_STORAGE_KEY = 'rimcombo.usabilityTestMode.v1'
 const MOD_IMAGE_MODE_STORAGE_KEY = 'rimcombo.modImageMode.v1'
-const COMBO_ICON_ROWS_STORAGE_KEY = 'rimcombo.comboIconRows.v1'
+// v2：线上静态预览的缺省行数从 3 改为 1，换键名避免沿用访客浏览器里旧的缺省值。
+const COMBO_ICON_ROWS_STORAGE_KEY = 'rimcombo.comboIconRows.v2'
 const UI_LANGUAGE_STORAGE_KEY = 'rimcombo.uiLanguage.v1'
 
 /** 读取保存的设置值。 */
@@ -345,9 +346,10 @@ export default function App() {
     ? programBundle.settings.comboIconRows
     : (() => {
         try {
-          return parseComboIconRows(readStoredValue(COMBO_ICON_ROWS_STORAGE_KEY))
+          // 线上静态预览没有本机接口：访客未改过时组合卡片默认只显示一行图标。
+          return parseComboIconRows(readStoredValue(COMBO_ICON_ROWS_STORAGE_KEY), 1)
         } catch {
-          return parseComboIconRows(null)
+          return 1
         }
       })()
   const initialGroupingEnabled = programBundle?.settings

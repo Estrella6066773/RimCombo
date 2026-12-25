@@ -71,21 +71,25 @@ export function parseModImageMode(raw: string | null): ModImageMode {
   return 'icon'
 }
 
-/** 组合卡片图标墙默认显示 3 行。 */
+/** 组合卡片图标墙默认显示 3 行（本机程序设置与打包 exe 的缺省值）。 */
 export const DEFAULT_COMBO_ICON_ROWS = 3
 export const MIN_COMBO_ICON_ROWS = 0
 export const MAX_COMBO_ICON_ROWS = 5
 
 /**
  * 读取组合卡片图标行数。
- * 0 表示不显示；缺键、null、空字符串或超出 0 到 5 时回到默认 3 行。
+ * 0 表示不显示；缺键、null、空字符串或超出 0 到 5 时回到 fallback（默认 3 行）。
+ * 线上静态预览没有本机设置文件，调用方传 1 作为缺省值，组合卡片默认只显示一行图标。
  */
-export function parseComboIconRows(raw: string | number | null | undefined): number {
+export function parseComboIconRows(
+  raw: string | number | null | undefined,
+  fallback: number = DEFAULT_COMBO_ICON_ROWS,
+): number {
   // Number(null) 是 0，缺省值必须先拦住，否则会把「未设置」读成「不显示」。
-  if (raw === null || raw === undefined || raw === '') return DEFAULT_COMBO_ICON_ROWS
+  if (raw === null || raw === undefined || raw === '') return fallback
   const value = typeof raw === 'number' ? raw : Number(raw)
   if (!Number.isInteger(value) || value < MIN_COMBO_ICON_ROWS || value > MAX_COMBO_ICON_ROWS) {
-    return DEFAULT_COMBO_ICON_ROWS
+    return fallback
   }
   return value
 }
