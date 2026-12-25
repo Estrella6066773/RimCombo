@@ -3,6 +3,7 @@
 // 维护说明 · 联动
 //   App 启动时调用 loadProgramDataBundle，设置或草稿变化后调用 saveProgramSettings / saveWorkshopDrafts。
 //   usabilityTestMode 为真时，页面应只使用内置演示数据，不接入本机 RimWorld 配置。
+//   groupingEnabled 与 developerMode 是尚未完成的功能，缺键时按关闭处理。
 //   接口不存在时返回 null，页面继续使用浏览器旧存储。
 //
 // 维护说明 · 易错
@@ -16,6 +17,7 @@ import { parseComboIconRows, parseModImageMode } from './liveModIcons'
 export interface ProgramSettings {
   uiLanguage: '简体中文' | 'English'
   developerMode: boolean
+  groupingEnabled: boolean
   usabilityTestMode: boolean
   modImageMode: ModImageMode
   comboIconRows: number
@@ -34,6 +36,7 @@ function parseSettings(value: unknown): ProgramSettings | null {
   return {
     uiLanguage: record.uiLanguage === 'English' ? 'English' : '简体中文',
     developerMode: record.developerMode === true,
+    groupingEnabled: record.groupingEnabled === true,
     usabilityTestMode: record.usabilityTestMode === true,
     modImageMode: parseModImageMode(typeof record.modImageMode === 'string' ? record.modImageMode : null),
     comboIconRows: parseComboIconRows(

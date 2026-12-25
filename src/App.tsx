@@ -156,6 +156,7 @@ interface Feedback {
 
 const WORKSHOP_DRAFTS_STORAGE_KEY = 'rimcombo.workshopDrafts.v1'
 const DEVELOPER_MODE_STORAGE_KEY = 'rimcombo.developerMode.v1'
+const GROUPING_ENABLED_STORAGE_KEY = 'rimcombo.groupingEnabled.v1'
 const USABILITY_TEST_MODE_STORAGE_KEY = 'rimcombo.usabilityTestMode.v1'
 const MOD_IMAGE_MODE_STORAGE_KEY = 'rimcombo.modImageMode.v1'
 const COMBO_ICON_ROWS_STORAGE_KEY = 'rimcombo.comboIconRows.v1'
@@ -199,6 +200,11 @@ function nowLabel(): string {
 /** 启动路径记录里的版本字段若是游戏版本号，界面不再展示。 */
 function isGameVersionLabel(version: string): boolean {
   return /^\d+\.\d+/.test(version.trim())
+}
+
+/** 分组关闭时把布局收成平铺列表；已保存的分组树仍留在配置里，重新开启后可以再显示。 */
+function layoutForGrouping(layout: ModLayoutNode[], groupingEnabled: boolean): ModLayoutNode[] {
+  return groupingEnabled ? layout : layoutFromEnabled(flattenLayout(layout))
 }
 
 /** 组合卡片用两行计数代替启用名称罗列：官方核心不计入 DLC，也不计入模组。 */
@@ -344,6 +350,15 @@ export default function App() {
           return parseComboIconRows(null)
         }
       })()
+  const initialGroupingEnabled = programBundle?.settings
+    ? programBundle.settings.groupingEnabled
+    : (() => {
+        try {
+          return readStoredValue(GROUPING_ENABLED_STORAGE_KEY) === '1'
+        } catch {
+          return false
+        }
+      })()
   const initialUsabilityTestMode = programBundle?.settings
     ? programBundle.settings.usabilityTestMode
     : (() => {
@@ -374,6 +389,7 @@ export default function App() {
           onUiLanguageChange={setUiLanguage}
           programBundle={programBundle}
           initialDeveloperMode={initialDeveloperMode}
+          initialGroupingEnabled={initialGroupingEnabled}
           initialUsabilityTestMode={initialUsabilityTestMode}
           initialImageMode={initialImageMode}
           initialComboIconRows={initialComboIconRows}
@@ -390,6 +406,7 @@ function AppShell({
   onUiLanguageChange,
   programBundle,
   initialDeveloperMode,
+  initialGroupingEnabled,
   initialUsabilityTestMode,
   initialImageMode,
   initialComboIconRows,
@@ -399,6 +416,7 @@ function AppShell({
   onUiLanguageChange: (language: string) => void
   programBundle: ProgramDataBundle | null
   initialDeveloperMode: boolean
+  initialGroupingEnabled: boolean
   initialUsabilityTestMode: boolean
   initialImageMode: ModImageMode
   initialComboIconRows: number
@@ -447,8 +465,10 @@ function AppShell({
   useReportBackgroundTask('launch-game', launchingGame ? copy.launchingGame : null)
   useReportBackgroundTask('refresh-mods', refreshingMods ? copy.refreshingMods : null)
   useReportBackgroundTask('scan-installs', scanning ? copy.scanningInstalls : null)
-  /** 开发者模式：在设置中启用后，才在设置按钮旁显示「模组管理」入口。 */
+  /** 开发者模组管理：在客户端设置启用后，才在设置按钮旁显示「模组管理」入口。 */
   const [developerMode, setDeveloperMode] = useState<boolean>(initialDeveloperMode)
+  /** 模组分组：在客户端设置启用后，两列才显示分组并允许新建分组。 */
+  const [groupingEnabled, setGroupingEnabled] = useState<boolean>(initialGroupingEnabled)
   /**
    * 可用性测试：在设置中开启后只使用内置演示数据，不接入本机 RimWorld 配置、
    * 不启动真实游戏、不扫描本机安装，也不读写本地模组文件夹。
@@ -489,6 +509,7 @@ function AppShell({
       void saveProgramSettings({
         uiLanguage: uiLanguage === 'English' ? 'English' : '简体中文',
         developerMode,
+        groupingEnabled,
         usabilityTestMode,
         modImageMode: imageMode,
         comboIconRows,
@@ -499,13 +520,14 @@ function AppShell({
     }
     try {
       window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, developerMode ? '1' : '0')
+      window.localStorage.setItem(GROUPING_ENABLED_STORAGE_KEY, groupingEnabled ? '1' : '0')
       window.localStorage.setItem(USABILITY_TEST_MODE_STORAGE_KEY, usabilityTestMode ? '1' : '0')
       window.localStorage.setItem(MOD_IMAGE_MODE_STORAGE_KEY, imageMode)
       window.localStorage.setItem(COMBO_ICON_ROWS_STORAGE_KEY, String(comboIconRows))
     } catch {
       // 无法写入时退化为仅当前页面有效。
     }
-  }, [programBundle, uiLanguage, developerMode, usabilityTestMode, imageMode, comboIconRows])
+  }, [programBundle, uiLanguage, developerMode, groupingEnabled, usabilityTestMode, imageMode, comboIconRows])
 
   useEffect(() => {
     // 可用性测试期间的创意工坊草稿只留在当前页面，不写入程序目录或浏览器存储。
@@ -554,8 +576,13 @@ function AppShell({
   /** 已保存的组合列表；游戏内配置（local-current）只在它代表当前配置时另行展示。 */
   const savedComboList = combos.filter((c) => c.id !== 'local-current')
   const officialOrderRanks = officialRankByModId(mods)
-  /** 「未启用」列的当前可见分组布局：过滤掉已启用 / 未知模组，空组自动移除。 */
-  const disabledLayoutView = normalizeDisabledLayout(disabledLayout, config.enabled, mods)
+  /** 「未启用」列的当前可见分组布局：过滤掉已启用 / 未知模组，空组自动移除。分组关闭时再收成平铺列表。 */
+  const disabledLayoutView = layoutForGrouping(
+    normalizeDisabledLayout(disabledLayout, config.enabled, mods),
+    groupingEnabled,
+  )
+  /** 「已启用」列当前用于显示和排序的布局。分组关闭时按加载顺序平铺，不改写已保存的分组树。 */
+  const enabledLayoutView = layoutForGrouping(layoutOfConfig(config), groupingEnabled)
   // 模组管理只控制与当前工作区关联的模组：演示工作区只列内置演示模组，
   // 不能把模组库里的全部已安装模组（官方 / 创意工坊 / 本机 Mods）当成可编辑对象。
   const demoDevMods: DevMod[] = MODS.map((m) => {
@@ -651,7 +678,7 @@ function AppShell({
       const modId = key.startsWith('mod:') ? key.slice('mod:'.length) : null
       if (modId && officialOrderRanks.has(modId)) return
       updateCurrentConfig((c) => {
-        const layout = layoutOfConfig(c)
+        const layout = layoutForGrouping(layoutOfConfig(c), groupingEnabled)
         const next = moveNodeByDelta(layout, key, delta)
         return next === layout ? c : configWithLayout(c, next)
       })
@@ -673,7 +700,7 @@ function AppShell({
     if (officialOrderRanks.has(modId)) return
     if (anchorKey === modNodeKey(modId)) return
     const wasEnabled = config.enabled.includes(modId)
-    const layout = layoutOfConfig(config)
+    const layout = layoutForGrouping(layoutOfConfig(config), groupingEnabled)
     const next = anchorKey
       ? insertModRelative(layout, modId, anchorKey, side)
       : appendModToLayout(layout, modId)
@@ -711,6 +738,7 @@ function AppShell({
 
   /** 拖到目标模组左侧中部：把被拖动的模组放到目标左侧，并与目标一起新建分组。 */
   function handleGroupWithMod(col: 'enabled' | 'disabled', dragId: string, targetId: string) {
+    if (!groupingEnabled) return
     if (dragId === targetId) return
     const wasEnabled = config.enabled.includes(dragId)
     const groupId = `group-${Date.now().toString(36)}-${++groupCounterRef.current}`
@@ -1516,7 +1544,7 @@ function AppShell({
     setWorkshopMedia((prev) => ({ ...prev, [modId]: media }))
   }
 
-  /** 切换开发者模式：关闭后立即隐藏设置旁的模组管理入口，并阻止进入「模组管理」页。 */
+  /** 切换开发者模组管理：关闭后立即隐藏设置旁的模组管理入口，并阻止进入「模组管理」页。 */
   function handleDeveloperModeChange(enabled: boolean) {
     setDeveloperMode(enabled)
     if (!enabled && page === 'dev') setPage('mods')
@@ -1524,6 +1552,15 @@ function AppShell({
       message: enabled
         ? copy.developerOn
         : copy.developerOff,
+      canUndo: false,
+    })
+  }
+
+  /** 切换模组分组。关闭后两列按平铺列表显示，已保存的分组布局仍保留。 */
+  function handleGroupingEnabledChange(enabled: boolean) {
+    setGroupingEnabled(enabled)
+    setFeedback({
+      message: enabled ? copy.groupingOn : copy.groupingOff,
       canUndo: false,
     })
   }
@@ -1970,7 +2007,8 @@ function AppShell({
               combos={combos}
               activeComboId={activeComboId}
               disabledLayout={disabledLayoutView}
-              layout={layoutOfConfig(currentConfig)}
+              layout={enabledLayoutView}
+              groupingEnabled={groupingEnabled}
               collapsedGroups={collapsedGroups}
               refreshing={refreshingMods}
               onToggle={toggleMod}
@@ -2009,6 +2047,8 @@ function AppShell({
               onLanguageChange={handleUiLanguageChange}
               developerMode={developerMode}
               onDeveloperModeChange={handleDeveloperModeChange}
+              groupingEnabled={groupingEnabled}
+              onGroupingEnabledChange={handleGroupingEnabledChange}
               usabilityTestMode={usabilityTestMode}
               onUsabilityTestModeChange={handleUsabilityTestModeChange}
               imageMode={imageMode}
@@ -2806,6 +2846,7 @@ function ModsPage({
   activeComboId,
   disabledLayout,
   layout,
+  groupingEnabled,
   collapsedGroups,
   refreshing,
   onToggle,
@@ -2837,6 +2878,7 @@ function ModsPage({
   activeComboId: string | null
   disabledLayout: ModLayoutNode[]
   layout: ModLayoutNode[]
+  groupingEnabled: boolean
   collapsedGroups: ReadonlySet<string>
   refreshing: boolean
   onToggle: (id: string) => void
@@ -3239,6 +3281,7 @@ function ModsPage({
     const x = e.clientX - rect.left
     const y = e.clientY - rect.top
     const groupZone =
+      groupingEnabled &&
       key !== modNodeKey(drag.id) &&
       x <= rect.width * 0.36 &&
       y >= rect.height * 0.22 &&
@@ -3743,7 +3786,7 @@ function ModsPage({
               <span className="muted small mods-column-count">{copy.modsInGroup(disabledViewIds.length)}</span>
             </div>
             <p className="muted small mods-column-hint">
-              {copy.disabledHelp}
+              {groupingEnabled ? copy.disabledHelp : copy.disabledHelpFlat}
             </p>
           </div>
           <div
@@ -3797,7 +3840,7 @@ function ModsPage({
               <span className="muted small mods-column-count">{copy.modsInGroup(enabledViewIds.length)}</span>
             </div>
             <p className="muted small mods-column-hint">
-              {copy.enabledHelp}
+              {groupingEnabled ? copy.enabledHelp : copy.enabledHelpFlat}
             </p>
           </div>
           <div
@@ -4715,6 +4758,8 @@ function SettingsPage({
   onLanguageChange,
   developerMode,
   onDeveloperModeChange,
+  groupingEnabled,
+  onGroupingEnabledChange,
   usabilityTestMode,
   onUsabilityTestModeChange,
   imageMode,
@@ -4728,6 +4773,8 @@ function SettingsPage({
   onLanguageChange: (language: string) => void
   developerMode: boolean
   onDeveloperModeChange: (enabled: boolean) => void
+  groupingEnabled: boolean
+  onGroupingEnabledChange: (enabled: boolean) => void
   usabilityTestMode: boolean
   onUsabilityTestModeChange: (enabled: boolean) => void
   imageMode: ModImageMode
@@ -4834,15 +4881,6 @@ function SettingsPage({
           </div>
           <label className="settings-row">
             <span>
-              <strong>{copy.developerMode}</strong>
-              <span className="muted small settings-desc">
-                {copy.developerModeHint}
-              </span>
-            </span>
-            <CheckToggle checked={developerMode} onChange={onDeveloperModeChange} />
-          </label>
-          <label className="settings-row">
-            <span>
               <strong>{copy.usabilityTestMode}</strong>
               <span className="muted small settings-desc">
                 {copy.usabilityTestModeHint}
@@ -4850,9 +4888,28 @@ function SettingsPage({
             </span>
             <CheckToggle checked={usabilityTestMode} onChange={onUsabilityTestModeChange} />
           </label>
+          {/* 模组分组尚未完成，设置行标题标明开发中，默认保持关闭。 */}
+          <label className="settings-row">
+            <span>
+              <strong>{copy.groupingEnabled}</strong>
+              <span className="muted small settings-desc">
+                {copy.groupingEnabledHint}
+              </span>
+            </span>
+            <CheckToggle checked={groupingEnabled} onChange={onGroupingEnabledChange} />
+          </label>
+          {/* 开发者模组管理尚未完成，设置行标题标明开发中，默认保持关闭。 */}
+          <label className="settings-row">
+            <span>
+              <strong>{copy.developerMode}</strong>
+              <span className="muted small settings-desc">
+                {copy.developerModeHint}
+              </span>
+            </span>
+            <CheckToggle checked={developerMode} onChange={onDeveloperModeChange} />
+          </label>
         </div>
       </section>
-      <p className="muted small">{copy.settingsFooter}</p>
     </div>
   )
 }

@@ -2,7 +2,7 @@
 //
 // 维护说明 · 联动
 //   vite 本机接口 GET/PUT /api/local-rimworld/program-data 调用本模块。
-//   页面启动时读取界面语言、开发者模式、可用性测试模式、模组图片和工坊草稿。
+//   页面启动时读取界面语言、模组分组、开发者模组管理、可用性测试模式、模组图片和工坊草稿。
 //   文件路径由 programData.mjs 解析到程序专属目录。
 //
 // 维护说明 · 易错
@@ -10,6 +10,7 @@
 //   界面语言只接受「简体中文」或「English」。
 //   模组图片只接受 icon、preview-fill、preview。
 //   组合卡片图标行数只接受 0 到 5 的整数，0 表示不显示。缺键、null、空字符串回到默认 3 行。不要把 null 交给 Number()，否则会得到 0。
+//   groupingEnabled 与 developerMode 缺键时按关闭处理，避免旧设置文件把尚未完成的功能重新打开。
 
 import { programDataDir, programDataFile, readJsonFile, writeJsonFile } from './programData.mjs'
 
@@ -50,6 +51,7 @@ export function readProgramSettings() {
   return {
     uiLanguage: parseLanguage(parsed.uiLanguage),
     developerMode: parsed.developerMode === true,
+    groupingEnabled: parsed.groupingEnabled === true,
     usabilityTestMode: parsed.usabilityTestMode === true,
     modImageMode: parseImageMode(parsed.modImageMode),
     comboIconRows: parseComboIconRows(parsed.comboIconRows),
@@ -64,6 +66,7 @@ export function writeProgramSettings(settings) {
     formatVersion: PROGRAM_SETTINGS_FORMAT_VERSION,
     uiLanguage: parseLanguage(settings.uiLanguage),
     developerMode: settings.developerMode === true,
+    groupingEnabled: settings.groupingEnabled === true,
     usabilityTestMode: settings.usabilityTestMode === true,
     modImageMode: parseImageMode(settings.modImageMode),
     comboIconRows: parseComboIconRows(settings.comboIconRows),
@@ -72,6 +75,7 @@ export function writeProgramSettings(settings) {
   return {
     uiLanguage: next.uiLanguage,
     developerMode: next.developerMode,
+    groupingEnabled: next.groupingEnabled,
     usabilityTestMode: next.usabilityTestMode,
     modImageMode: next.modImageMode,
     comboIconRows: next.comboIconRows,

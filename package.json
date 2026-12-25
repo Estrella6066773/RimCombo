@@ -1,14 +1,15 @@
 {
   "name": "rimcombo",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.0.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "export:config": "node tools/export-rimworld-config.mjs"
+    "export:config": "node tools/export-rimworld-config.mjs",
+    "pack:exe": "npm run lint && npm run build && node tools/build-exe.mjs"
   },
   "dependencies": {
     "dds-ktx-parser": "^2.0.0",

@@ -45,3 +45,7 @@
 ## 验证
 
 提交前跑 `npm run lint` 与 `npm run build`，二者都必须通过。
+
+## 打包
+
+给使用者交付单一 exe 时，跑 `npm run pack:exe`。步骤、产物路径和网页版验收设置见 [`README.md`](README.md) 的「打包工作流」。

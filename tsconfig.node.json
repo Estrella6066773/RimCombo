@@ -24,6 +24,7 @@
     "tools/export-rimworld-config.d.mts",
     "tools/comboStore.d.mts",
     "tools/programData.d.mts",
-    "tools/programSettings.d.mts"
+    "tools/programSettings.d.mts",
+    "tools/localRimworldApi.d.mts"
   ]
 }
