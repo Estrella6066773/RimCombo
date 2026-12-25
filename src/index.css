@@ -1779,7 +1779,7 @@ button {
   padding: 4px 11px;
 }
 
-/* 组合卡片上的删除按钮沿用危险操作色调。 */
+/* 删除、覆盖确认和顶栏撤销按钮沿用危险操作色调。 */
 .btn.btn-danger {
   --bevel-face: var(--tone-danger-face);
   --bevel-light: var(--tone-danger-light);

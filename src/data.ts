@@ -1,4 +1,10 @@
 // 模拟数据：原型不读取真实环世界目录，也不连接 Steam/GOG/创意工坊/git。
+//
+// 维护说明 · 联动
+//   可用性测试和未接入本机配置时，App 用这里的模组、启动路径和初始组合铺演示界面。
+//
+// 维护说明 · 易错
+//   演示组合的备注保持空白。卡片只在备注非空时显示这一行，复制组合才会写入「复制自」。
 
 import { cloneLayout } from './modGroups'
 import type {
@@ -485,7 +491,7 @@ export const INITIAL_COMBOS: Combo[] = [
   {
     id: 'combo-daily',
     name: '玩家日常',
-    note: '平时玩档用的轻量组合。',
+    note: '',
     updatedAt: '2026-12-14 21:10',
     config: {
       enabled: ['harmony', 'hugslib', 'tellme', 'betterloading'],
@@ -498,7 +504,7 @@ export const INITIAL_COMBOS: Combo[] = [
   {
     id: 'combo-test-a',
     name: '测试-A',
-    note: '测试寻路与加载界面改动。',
+    note: '',
     updatedAt: '2026-12-15 14:32',
     config: {
       enabled: ['harmony', 'hugslib', 'betterloading', 'pathfinding', 'tellme'],
@@ -511,7 +517,7 @@ export const INITIAL_COMBOS: Combo[] = [
   {
     id: 'combo-test-b',
     name: '测试-B',
-    note: '测试逆重舰队与折跃门改动。',
+    note: '',
     updatedAt: '2026-12-15 16:05',
     config: {
       enabled: ['harmony', 'hugslib', 'gravship', 'skipdoor', 'starsystem'],

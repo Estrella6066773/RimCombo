@@ -179,7 +179,7 @@ function mergeRawFolders(existing: RawModFolder[], incoming: RawModFolder[]): Ra
   return [...map.values()]
 }
 
-/** 返回一套全新的初始演示组合，避免与本机模式的数据共用可变对象。 */
+/** 返回一套全新的初始演示组合，避免与本机模式的数据共用可变对象。演示组合备注为空，卡片不显示备注行。 */
 function freshInitialCombos(): Combo[] {
   return INITIAL_COMBOS.map((combo) => ({ ...combo, config: cloneConfig(combo.config) }))
 }
@@ -1848,10 +1848,11 @@ function AppShell({
               >
                 <span>{shownFeedback.message}</span>
                 <div className="banner-actions">
+                  {/* 组合切换成功后，提示条给出撤销按钮。按钮使用危险操作色调，便于在顶栏里被看见。 */}
                   {shownFeedback.canUndo && undo && (
                     <button
                       type="button"
-                      className="btn btn-small"
+                      className="btn btn-small btn-danger"
                       onClick={() => {
                         void handleUndo()
                       }}
