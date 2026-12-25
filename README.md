@@ -11,6 +11,7 @@ RimCombo 是环世界模组组合管理器。名称里的 Combo 取自「组合�
 网页原型发布在 GitHub Pages：<https://estrella6066773.github.io/RimCombo/>
 
 - 打开即可查看，使用内置演示数据；静态页面没有本机接口，不读写 RimWorld 配置、不启动游戏、不读写本地模组文件夹。组合库的改动只在当前页面内有效，刷新后回到初始 3 套演示组合；「可用性测试」等开关保存在浏览器本地存储。完整本机能力请用 `npm run dev` 或打包后的 exe。
+- 在线预览的组合卡片默认显示 1 行模组图标（客户端设置「组合卡片图标行数」可改为不显示或 2–5 行）；本机开发服务与 exe 的程序设置缺省仍为 3 行。
 - 发布方式：推送到 `main` 后由 [`.github/workflows/pages.yml`](.github/workflows/pages.yml) 执行 `npm run build` 并部署 `dist/`；`vite.config.ts` 的 `base` 为相对路径，同一份构建产物可直接挂在 `/RimCombo/` 子路径下。
 - 在线版自测记录见 HCI-Learning 的 `projects/final-project/测试记录.md` §4。
 
